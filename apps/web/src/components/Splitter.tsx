@@ -85,10 +85,16 @@ export function Splitter({
     const prev = [document.body.style.userSelect, document.body.style.cursor];
     document.body.style.userSelect = 'none';
     document.body.style.cursor = vertical ? 'col-resize' : 'row-resize';
-    // 탭 전환·다른 창으로 포커스가 넘어가면 끌기를 끝낸다.
+    // 다른 창으로 포커스가 넘어가거나(blur) 탭이 가려지면(visibilitychange) 끌기를 끝낸다.
+    // 탭 전환은 blur 없이 visibilitychange만 오는 경우가 있다.
+    const onHidden = () => {
+      if (document.visibilityState === 'hidden') stop();
+    };
     window.addEventListener('blur', stop);
+    document.addEventListener('visibilitychange', onHidden);
     return () => {
       window.removeEventListener('blur', stop);
+      document.removeEventListener('visibilitychange', onHidden);
       [document.body.style.userSelect, document.body.style.cursor] = prev as [string, string];
     };
   }, [dragging, vertical]);
