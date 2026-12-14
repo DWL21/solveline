@@ -5,5 +5,12 @@
     "runId": 49341060802,
     "key": "49341060802",
     "note": "PR stage report (CI #49341060802)"
+  },
+  {
+    "version": "0.2",
+    "date": "2026-12-14T17:05:22Z",
+    "runId": 49341060802,
+    "key": "49341060802-llm-49342189708",
+    "note": "PR stage report + LLM e2e QA (CI #49341060802, LLM QA #49342189708)"
   }
 ]
