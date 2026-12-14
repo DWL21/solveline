@@ -65,4 +65,47 @@ test.describe('태블릿 @tablet', { tag: '@R8' }, () => {
     await expect(page.getByText(p.title).first()).toBeVisible();
     await evidence(page, '태블릿은 문제와 에디터를 좌우로 나눠 보여 준다');
   });
+
+  test('에디터 넓게 보기를 켜면 문제 설명·상단바를 접고, 끄면 다시 나눠 보여 준다', async ({ page, pageSignIn, seedProblem, workspace }) => {
+    const p = await seedProblem({ description: '넓게 보기 확인용 설명' });
+    await pageSignIn();
+    await workspace.open(p.id);
+    const description = page.getByText('넓게 보기 확인용 설명');
+    const before = (await workspace.editor.boundingBox())!.width;
+
+    await workspace.setEditorWide(true);
+    await expect(description).toBeHidden();
+    await expect(page.getByTitle('문제 선택 화면으로')).toBeHidden();
+    await expect(workspace.editor).toBeVisible();
+    expect((await workspace.editor.boundingBox())!.width).toBeGreaterThan(before);
+    await evidence(page, '태블릿에서 에디터 넓게 보기를 켜면 코드와 실행 결과만 화면 가득 보인다');
+
+    await workspace.setEditorWide(false);
+    await expect(description).toBeVisible();
+    await expect(page.getByTitle('문제 선택 화면으로')).toBeVisible();
+  });
+
+  test.describe('가로 화면', () => {
+    test.use({ viewport: { width: 1180, height: 820 } });
+
+    test('에디터를 누르고 화상 키보드가 올라와도 배치가 바뀌지 않고 입력된다', async ({ page, pageSignIn, seedProblem, workspace }) => {
+      // 실제 기기는 키보드가 올라와도 화면(screen) 크기가 그대로다. Playwright WebKit은 창 크기를 바꾸면 screen도 바꾸므로 고정한다.
+      await page.addInitScript(() => {
+        Object.defineProperty(screen, 'width', { get: () => 1180 });
+        Object.defineProperty(screen, 'height', { get: () => 820 });
+      });
+      const p = await seedProblem({ language: 'python' });
+      await pageSignIn();
+      await workspace.open(p.id);
+      await workspace.editor.tap();
+      // 화상 키보드: 보이는 높이가 키보드만큼 준다(iPad 가로 + iOS Chrome은 500px 아래로)
+      await page.setViewportSize({ width: 1180, height: 400 });
+      await expect(workspace.tabs).toHaveCount(0);
+      await expect(workspace.editor).toBeVisible();
+      await expect(workspace.editor).toBeFocused();
+      await page.keyboard.insertText('# 키보드로 입력');
+      await expect(workspace.editor).toContainText('# 키보드로 입력');
+      await evidence(page, '태블릿 가로에서 키보드가 올라와도 에디터가 그대로 있다');
+    });
+  });
 });
