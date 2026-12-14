@@ -179,7 +179,7 @@ describe('Codex 문제 가져오기', () => {
   it('전용 인증값은 헤더에만 넣고 기존 프록시의 JSON 응답을 검사한다', async () => {
     const extract = codexExtractor(cfg, async (url, init) => {
       expect(url).toBe('https://ocp-codex.simplyimg.com/ask');
-      expect(init.redirect).toBe('error');
+      expect(init.redirect).toBe('manual');
       expect(new Headers(init.headers).get('authorization')).toBe('Bearer test-only');
       const body = JSON.parse(String(init.body));
       expect(body.model).toBe(cfg.model);
@@ -189,6 +189,10 @@ describe('Codex 문제 가져오기', () => {
       return Response.json({ answer: JSON.stringify(extracted()) });
     });
     expect(await extract('가'.repeat(39_995) + '원문 끝', source)).toEqual(extracted());
+  });
+  it('프록시 리디렉션을 따라가지 않고 가져오기를 중단한다', async () => {
+    const extract = codexExtractor(cfg, async () => Response.redirect('https://example.com/other', 307));
+    expect(await reject(extract('문제', source))).toMatchObject({ status: 502, code: 'import_failed' });
   });
   it.each([429, 503])('대기열이 가득 찬 경우 재시도를 안내한다 (%i)', async (status) => {
     const extract = codexExtractor(cfg, async () => new Response(null, { status }));
