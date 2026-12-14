@@ -5,5 +5,12 @@
     "runId": 49333792179,
     "key": "49333792179",
     "note": "PR stage report (CI #49333792179)"
+  },
+  {
+    "version": "1.0",
+    "date": "2026-12-14T16:33:16Z",
+    "runId": 49334869842,
+    "key": "49334869842",
+    "note": "Post-merge: deployment and production smoke (CI #49334869842)"
   }
 ]
