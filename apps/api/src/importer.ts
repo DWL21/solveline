@@ -209,7 +209,8 @@ export function codexExtractor(cfg: { apiKey: string; model: string }, send: Fet
         method: 'POST',
         headers: { authorization: `Bearer ${cfg.apiKey}`, 'content-type': 'application/json' },
         body: JSON.stringify({ model: cfg.model, effort: 'low', prompt }),
-        redirect: 'error',
+        // Workers는 'error'를 지원하지 않는다. 인증 헤더를 다른 주소로 보내지 않고 3xx도 아래에서 거절한다.
+        redirect: 'manual',
         signal: AbortSignal.timeout(95_000),
       });
       if (res.status === 429 || res.status === 503)
