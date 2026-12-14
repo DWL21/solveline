@@ -11,20 +11,25 @@ import { useEffect, useState } from 'react';
  *   #/p/<id>      문제 풀기
  *   #/submissions 제출 기록
  *   #/inbox       일일 문제 인박스·수신 설정
+ *   #/import      문제 가져오기(외부 문제를 나만 보는 문제로)
+ *   #/imported    내가 가져온 문제
  */
 export type Route =
   | { kind: 'home'; scope: Scope }
   | { kind: 'submissions' }
   | { kind: 'inbox' }
+  | { kind: 'import' }
   | { kind: 'problem'; id: string };
 
-export type Scope = { kind: 'collections' } | { kind: 'all' } | { kind: 'bookmarks' } | { kind: 'folder'; id: string | null } | { kind: 'collection'; id: string } | { kind: 'group'; path: string };
+export type Scope = { kind: 'collections' } | { kind: 'all' } | { kind: 'bookmarks' } | { kind: 'imported' } | { kind: 'folder'; id: string | null } | { kind: 'collection'; id: string } | { kind: 'group'; path: string };
 
 export function parseRoute(hash: string): Route {
   if (hash === '#/all') return { kind: 'home', scope: { kind: 'all' } };
   if (hash === '#/bookmarks') return { kind: 'home', scope: { kind: 'bookmarks' } };
   if (hash === '#/submissions') return { kind: 'submissions' };
   if (hash === '#/inbox') return { kind: 'inbox' };
+  if (hash === '#/import') return { kind: 'import' };
+  if (hash === '#/imported') return { kind: 'home', scope: { kind: 'imported' } };
   const g = /^#\/cg\/(.+)$/.exec(hash);
   if (g) {
     try {
@@ -44,10 +49,12 @@ export function parseRoute(hash: string): Route {
 export function hrefOf(r: Route): string {
   if (r.kind === 'submissions') return '#/submissions';
   if (r.kind === 'inbox') return '#/inbox';
+  if (r.kind === 'import') return '#/import';
   if (r.kind === 'problem') return `#/p/${r.id}`;
   const s = r.scope;
   if (s.kind === 'all') return '#/all';
   if (s.kind === 'bookmarks') return '#/bookmarks';
+  if (s.kind === 'imported') return '#/imported';
   if (s.kind === 'folder') return `#/f/${s.id ?? 'none'}`;
   if (s.kind === 'collection') return `#/c/${s.id}`;
   if (s.kind === 'group') return `#/cg/${encodeURIComponent(s.path)}`;

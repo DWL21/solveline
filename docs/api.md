@@ -9,7 +9,7 @@
 | `GET` `POST` | `/api/auth/signup` | 가입 대기 중인 Google 계정 / 약관 동의 후 가입 |
 | `GET` | `/api/auth/session` | 세션 상태와 로그인한 계정(편집 권한 포함) |
 | `POST` | `/api/auth/logout` | 로그아웃 |
-| `GET` | `/api/public/config` | 공개 설정(문의 이메일, 약관 버전) |
+| `GET` | `/api/public/config` | 공개 설정(문의 이메일, 약관 버전, 문제 가져오기 사용 여부 `importEnabled`) |
 | `POST` | `/api/admin/login` | 관리자 모드(마스터 비밀번호) |
 | `GET` | `/api/admin/users`, `/api/admin/users/{id}` | 사용자 목록 / 상세 현황 |
 | `PUT` | `/api/admin/users/{id}/role` | 편집 권한 주기·회수 |
@@ -21,8 +21,11 @@
 | `GET` | `/api/catalog/problems/{id}?v={version}` | 카탈로그 상세(공용 문제 내용). `v`가 맞으면 1년 캐시 |
 | `GET` | `/api/me/problems` | 내 풀이 상태가 있는 문제만(북마크·개인 폴더·언어·풀이 시간·마지막 제출) |
 | `GET` | `/api/me/problems/{id}` | 문제 하나의 내 상태(작성 코드·내 케이스·메모 등). 웹이 카탈로그 상세와 합친다 |
+| `POST` | `/api/me/imports/parse` | 문제 가져오기: 링크(`url`) 또는 본문(`text`)을 해석한 초안(`ImportDraft`). 저장하지 않는다. 시간당 10회·하루 30회, 임시 계정 불가 |
+| `POST` | `/api/me/imports` | 초안을 내가 가져온 비공개 문제로 저장(주인만 보고 카탈로그·R2·컬렉션에 올리지 않는다, 사용자당 300개) |
+| `GET` | `/api/me/imports`, `/api/me/imports/{id}` | 내가 가져온 문제 목록 / 내용(카탈로그 대신, 주인만) |
 | `GET` `POST` | `/api/problems` | 문제 목록(카탈로그+내 상태를 합친 예전 형식) / 만들기 |
-| `GET` `PUT` `PATCH` `DELETE` | `/api/problems/{id}` | 문제 조회 / 전체 저장 / 변경분 저장 / 삭제 |
+| `GET` `PUT` `PATCH` `DELETE` | `/api/problems/{id}` | 문제 조회 / 전체 저장 / 변경분 저장 / 삭제. 가져온 문제는 주인만(내용 수정·삭제도 주인이 한다), 남에게는 404 |
 | `GET` `POST` | `/api/folders` | 폴더 목록 / 만들기 |
 | `PUT` `DELETE` | `/api/folders/{id}` | 폴더 이름 바꾸기 / 삭제 (문제는 폴더 없음으로) |
 | `GET` `POST` | `/api/collections` | 컬렉션 목록(문제 id 순서 포함) / 만들기 |

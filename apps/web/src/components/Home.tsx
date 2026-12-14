@@ -13,7 +13,7 @@ const errMsg = (e: unknown) => (e instanceof ApiError ? e.message : '요청을 �
 const byTitle = (a: ProblemSummary, b: ProblemSummary) => a.title.localeCompare(b.title, 'ko', { numeric: true });
 const sameScope = (a: Scope, b: Scope) =>
   a.kind === b.kind &&
-  (a.kind === 'collections' || a.kind === 'all' ||
+  (a.kind === 'collections' || a.kind === 'all' || a.kind === 'imported' ||
     (a.kind === 'bookmarks' && b.kind === 'bookmarks') ||
     (a.kind === 'folder' && b.kind === 'folder' && a.id === b.id) ||
     (a.kind === 'collection' && b.kind === 'collection' && a.id === b.id) ||
@@ -26,6 +26,7 @@ const scopeOfNode = (n: CollectionNode): Scope => (n.collection ? { kind: 'colle
 export function scopeList(scope: Scope, all: ProblemSummary[], collections: Collection[]): ProblemSummary[] {
   if (scope.kind === 'collections') return [];
   if (scope.kind === 'bookmarks') return all.filter((p) => p.bookmarked).sort(byTitle);
+  if (scope.kind === 'imported') return all.filter((p) => p.owned).sort(byTitle);
   if (scope.kind === 'folder') return all.filter((p) => p.folderId === scope.id).sort(byTitle);
   const byId = new Map(all.map((p) => [p.id, p]));
   const pick = (ids: string[]) => ids.map((id) => byId.get(id)).filter((p): p is ProblemSummary => !!p);
@@ -65,6 +66,9 @@ export function Home({ scope, onScope, onPick, onNew, footer }: Readonly<{ scope
   const me = useMe();
   const editor = !!me?.editor;
   const signedIn = !!me;
+  const config = useQuery({ queryKey: qk.publicConfig, queryFn: api.publicConfig, staleTime: Infinity });
+  // 문제 가져오기: 로그인한 사용자가 외부 문제를 나만 보는 문제로(해석 키가 있을 때만)
+  const canImport = signedIn && !!config.data?.importEnabled;
   const problems = useQuery({ queryKey: qk.problems, queryFn: api.problems });
   const folders = useQuery({ queryKey: qk.folders, queryFn: api.folders });
   const collections = useQuery({ queryKey: qk.collections, queryFn: api.collections });
@@ -132,6 +136,8 @@ export function Home({ scope, onScope, onPick, onNew, footer }: Readonly<{ scope
         onScope={onScope}
         total={all.length}
         bookmarked={all.filter((p) => p.bookmarked).length}
+        imported={all.filter((p) => p.owned).length}
+        canImport={canImport}
         unfiled={unfiled}
         folders={folders.data}
         folderCount={(id) => all.filter((p) => p.folderId === id).length}
@@ -187,10 +193,19 @@ export function Home({ scope, onScope, onPick, onNew, footer }: Readonly<{ scope
                 <Icon name="star" size={14} filled={bookmarksOnly} /> 북마크
               </button>
             )}
-            {editor && (
-              <button type="button" className="btn-primary ml-auto h-10" onClick={onNew}>
-                <Icon name="plus" size={14} /> 새 문제
-              </button>
+            {(editor || canImport) && (
+              <div className="ml-auto flex items-center gap-2">
+                {canImport && (
+                  <a href="#/import" className={`${editor ? 'btn-ghost' : 'btn-primary'} h-10`} title="백준·프로그래머스·LeetCode·Codeforces 문제를 나만 보는 문제로 가져와요">
+                    <Icon name="plus" size={14} /> 문제 가져오기
+                  </a>
+                )}
+                {editor && (
+                  <button type="button" className="btn-primary h-10" onClick={onNew}>
+                    <Icon name="plus" size={14} /> 새 문제
+                  </button>
+                )}
+              </div>
             )}
           </div>
           {listBody}
@@ -325,6 +340,7 @@ function scopeTitle(scope: Scope, folder: Folder | undefined, node: CollectionNo
   if (scope.kind === 'collections') return '컬렉션';
   if (scope.kind === 'all') return '전체 문제';
   if (scope.kind === 'bookmarks') return '북마크';
+  if (scope.kind === 'imported') return '가져온 문제';
   if (scope.kind === 'folder') return folder?.name ?? '폴더 없음';
   return node?.name ?? '';
 }
@@ -332,6 +348,7 @@ function scopeTitle(scope: Scope, folder: Folder | undefined, node: CollectionNo
 function emptyMessage({ q, bookmarksOnly, kind, signedIn, inCollection, hasCards }: { q: string; bookmarksOnly: boolean; kind: Scope['kind']; signedIn: boolean; inCollection: boolean; hasCards: boolean }): string {
   if (q) return `'${q}'에 맞는 문제가 없어요`;
   if (bookmarksOnly || kind === 'bookmarks') return signedIn ? '북마크한 문제가 없어요' : '로그인하면 북마크를 쓸 수 있어요';
+  if (kind === 'imported') return '가져온 문제가 없어요. 오른쪽 위 "문제 가져오기"로 외부 문제를 가져와 보세요';
   if (inCollection) return hasCards ? '위에서 하위 컬렉션을 골라 주세요' : '아직 문제가 없어요';
   return '이 폴더에 문제가 없어요';
 }
@@ -342,6 +359,7 @@ function ProblemRow({ p, order, folderLabel, onPick }: Readonly<{ p: ProblemSumm
       <button type="button" onClick={() => onPick(p.id)} className="flex min-h-13 min-w-0 flex-1 items-center gap-4 py-3 pl-5 text-left">
         {order !== null && <span className="w-5 shrink-0 text-right text-ui text-faint tabular-nums">{order}</span>}
         <span className="min-w-0 flex-1 truncate text-body font-medium">{p.title}</span>
+        {p.owned && <span className="shrink-0 rounded bg-raised px-2 py-0.5 text-caption text-dim" title="내가 가져온 문제(나만 볼 수 있어요)">가져옴</span>}
         {folderLabel && <span className="hidden max-w-32 shrink-0 truncate rounded bg-raised px-2 py-0.5 text-caption text-dim sm:inline">{folderLabel}</span>}
         <SolvedMark p={p} />
       </button>
@@ -357,6 +375,8 @@ function Sidebar({
   onScope,
   total,
   bookmarked,
+  imported,
+  canImport,
   unfiled,
   folders,
   folderCount,
@@ -366,6 +386,9 @@ function Sidebar({
   onScope: (s: Scope) => void;
   total: number;
   bookmarked: number;
+  /** 내가 가져온 문제 수 */
+  imported: number;
+  canImport: boolean;
   unfiled: number;
   folders: Folder[];
   folderCount: (id: string) => number;
@@ -377,6 +400,7 @@ function Sidebar({
     { scope: { kind: 'collections' }, label: '컬렉션', count: tree.length, group: 'all', key: 'collections' },
     { scope: { kind: 'all' }, label: '전체 문제', count: total, group: 'all', key: 'all' },
     { scope: { kind: 'bookmarks' }, label: '북마크', count: bookmarked, group: 'all', key: 'bookmarks' },
+    ...(imported > 0 || canImport ? [{ scope: { kind: 'imported' }, label: '가져온 문제', count: imported, group: 'all', key: 'imported' } as ScopeItem] : []),
     ...folders.map((f): ScopeItem => ({ scope: { kind: 'folder', id: f.id }, label: f.name, count: folderCount(f.id), group: 'folder', key: 'f' + f.id })),
     ...(unfiled > 0 ? [{ scope: { kind: 'folder', id: null }, label: '폴더 없음', count: unfiled, group: 'folder', key: 'fnone' } as ScopeItem] : []),
     // 컬렉션은 '/' 계층을 들여쓰기로 보여 준다. 묶음(실제 컬렉션 없음)도 고를 수 있다.

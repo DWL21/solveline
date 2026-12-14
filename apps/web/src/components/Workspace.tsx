@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { lastSubmissionOf, type Language, type Problem, type ProblemInput, type ProblemSummary, type Submission, type TestCase } from '@solveline/shared';
+import { IMPORT_PLATFORM_LABELS, lastSubmissionOf, type Language, type Problem, type ProblemInput, type ProblemSummary, type Submission, type TestCase } from '@solveline/shared';
 import { ApiError, api, qk } from '../lib/api.ts';
 import { BookmarkStar } from './BookmarkStar.tsx';
 import { Icon } from './Icon.tsx';
@@ -265,7 +265,9 @@ function Editor({ problem, onDeleted, onNext, onList }: Readonly<{ problem: Prob
   const me = useMe();
   const guest = !me;
   // 편집 모드: 편집 권한이 있는 사용자만. 켜면 문제 내용·채점 케이스·폴더를 바꿀 수 있고 모든 사용자에게 적용된다.
-  const canEdit = !!me?.editor;
+  // 내가 가져온 문제(owned)는 나만 보므로 편집 권한 없이도 고친다(바꾼 내용은 나에게만 적용된다).
+  const owned = !!problem.owned;
+  const canEdit = !!me?.editor || owned;
   const queue = draftQueue(me?.email);
   const { draft, draftRef, patch } = useProblemDraft(problem, queue);
   const solve = useSolveTimer(problem, queue);
@@ -314,7 +316,7 @@ function Editor({ problem, onDeleted, onNext, onList }: Readonly<{ problem: Prob
   };
   /** 편집 모드: 지금 에디터의 코드를 이 문제의 시작 코드(모든 사용자 공용)로 */
   const saveAsStarter = () => {
-    if (!confirm(`지금 ${languageName(lang)} 코드를 모든 사용자의 시작 코드로 저장할까요?`)) return;
+    if (!confirm(owned ? `지금 ${languageName(lang)} 코드를 이 문제의 시작 코드로 저장할까요?` : `지금 ${languageName(lang)} 코드를 모든 사용자의 시작 코드로 저장할까요?`)) return;
     patch({ starterCode: { ...starter, [lang]: draft.code[lang] } });
   };
   const toggleEditing = () => {
@@ -351,7 +353,9 @@ function Editor({ problem, onDeleted, onNext, onList }: Readonly<{ problem: Prob
         onToggleEditing={toggleEditing}
         onSaveStarter={saveAsStarter}
       />
-      {editing && !panes.codeFocus && <p className="border-b border-warn/30 bg-warn/10 px-4 py-1.5 text-caption text-warn">편집 모드 · 바꾼 내용은 모든 사용자에게 적용돼요</p>}
+      {editing && !panes.codeFocus && (
+        <p className="border-b border-warn/30 bg-warn/10 px-4 py-1.5 text-caption text-warn">{owned ? '편집 모드 · 내가 가져온 문제라 나에게만 적용돼요' : '편집 모드 · 바꾼 내용은 모든 사용자에게 적용돼요'}</p>
+      )}
       {narrow && <PaneTabs pane={panes.pane} onPane={panes.selectPane} compact={panes.codeFocus} runner={runner} unseen={panes.unseen} />}
       {solvedOpen && <SolvedDialog solvedMs={solve.timer.solvedMs ?? solve.timer.elapsedMs} onNext={onNext} onList={onList} onClose={() => setSolvedOpen(false)} />}
       <div ref={rowRef} className="relative flex min-h-0 flex-1 flex-col md:flex-row" style={{ '--left': `${layout.leftPct}%` } as React.CSSProperties}>
@@ -360,6 +364,7 @@ function Editor({ problem, onDeleted, onNext, onList }: Readonly<{ problem: Prob
         <section className={paneClass(narrow, panes.pane === 'problem', 'flex min-h-0 flex-1 flex-col', editorWide ? 'hidden' : 'flex min-h-[260px] flex-col md:w-(--left) md:min-w-[280px] md:shrink-0')}>
           <ProblemTabs tab={tab} onTab={setTab} guest={guest} draft={draft} />
           <div className="min-h-0 flex-1 overflow-y-auto bg-panel">
+            {owned && problem.source && tab === 'desc' && !editing && <SourceNote source={problem.source} />}
             <ProblemBody tab={tab} problem={problem} draft={draft} patch={patch} guest={guest} editing={editing} />
           </div>
         </section>
@@ -428,7 +433,7 @@ function RunFooter({
         테스트 케이스 추가하기
       </button>
       {editing && !narrow && (
-        <button type="button" className="btn-quiet text-caption" onClick={onSaveStarter} title="모든 사용자의 시작 코드가 바뀌어요">
+        <button type="button" className="btn-quiet text-caption" onClick={onSaveStarter} title="지금 코드를 이 문제의 시작 코드로 저장해요">
           시작 코드로 저장
         </button>
       )}
@@ -517,7 +522,7 @@ function TitleBar({
         <LastScore problem={problem} />
         {/* 폴더는 개인 정리: 로그인하면 언제든 내 폴더로 옮긴다. 컬렉션(공용)은 편집 권한자만 넣고 뺀다. */}
         {guest ? <FolderName id={draft.folderId} /> : <FolderSelect value={draft.folderId} onChange={(folderId) => patch({ folderId })} />}
-        {canEdit && <CollectionsMenu problemId={problem.id} />}
+        {canEdit && !problem.owned && <CollectionsMenu problemId={problem.id} />}
         <select
           value={draft.language}
           aria-label="언어"
@@ -527,7 +532,7 @@ function TitleBar({
           <option value="java">Java</option>
           <option value="python">Python3</option>
         </select>
-        {canEdit && <EditTools title={draft.title} editing={editing} narrow={narrow} deleting={deleting} onDelete={onDelete} onToggle={onToggleEditing} onSaveStarter={onSaveStarter} />}
+        {canEdit && <EditTools title={draft.title} owned={!!problem.owned} editing={editing} narrow={narrow} deleting={deleting} onDelete={onDelete} onToggle={onToggleEditing} onSaveStarter={onSaveStarter} />}
       </div>
     </div>
   );
@@ -546,6 +551,7 @@ function LastScore({ problem }: Readonly<{ problem: Problem }>) {
 
 function EditTools({
   title,
+  owned,
   editing,
   narrow,
   deleting,
@@ -554,6 +560,8 @@ function EditTools({
   onSaveStarter,
 }: Readonly<{
   title: string;
+  /** 내가 가져온 문제: 지우면 나에게서만 사라진다 */
+  owned: boolean;
   editing: boolean;
   narrow: boolean;
   deleting: boolean;
@@ -569,7 +577,7 @@ function EditTools({
         </button>
       )}
       {editing && (
-        <button type="button" className="btn-quiet px-2 text-caption" disabled={deleting} onClick={() => confirm(`"${title}" 문제를 모든 사용자에게서 삭제할까요? 되돌릴 수 없어요.`) && onDelete()}>
+        <button type="button" className="btn-quiet px-2 text-caption" disabled={deleting} onClick={() => confirm(owned ? `가져온 "${title}" 문제를 삭제할까요? 작성한 코드와 메모도 함께 사라지고 되돌릴 수 없어요.` : `"${title}" 문제를 모든 사용자에게서 삭제할까요? 되돌릴 수 없어요.`) && onDelete()}>
           삭제
         </button>
       )}
@@ -658,11 +666,32 @@ function ProblemBody({ tab, problem, draft, patch, guest, editing }: Readonly<{ 
       myCases={draft.myCases}
       onMyCases={(myCases) => patch({ myCases })}
       hidden={problem.hiddenTestset}
+      hiddenEditable={!problem.owned}
       timeLimitMs={draft.timeLimitMs}
       onTimeLimit={(timeLimitMs) => patch({ timeLimitMs })}
       onParams={(params) => patch({ params })}
       onCases={(cases) => patch({ cases })}
     />
+  );
+}
+
+/** 가져온 문제의 출처: 원문 링크와 비공개 안내 */
+function SourceNote({ source }: Readonly<{ source: NonNullable<Problem['source']> }>) {
+  const label = `${IMPORT_PLATFORM_LABELS[source.platform]}${source.ref ? ` ${source.ref}` : ''}`;
+  return (
+    <p className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-line px-4 py-2 text-caption text-dim">
+      <span>
+        출처{' '}
+        {source.url ? (
+          <a href={source.url} target="_blank" rel="noopener noreferrer nofollow" className="font-semibold text-accent-text hover:underline">
+            {label} ↗
+          </a>
+        ) : (
+          <span className="font-semibold">{label}</span>
+        )}
+      </span>
+      <span className="text-faint">· 내가 가져온 문제라 나만 볼 수 있어요. 원문의 저작권은 출처에 있어요.</span>
+    </p>
   );
 }
 

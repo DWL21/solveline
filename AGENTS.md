@@ -39,6 +39,7 @@
 | `SESSION_SECRET` | `apps/api/.env` | GitHub Environment `production` **secrets** |
 | `RESEND_API_KEY`, `RESEND_WEBHOOK_SECRET` (일일 메일) | `apps/api/.env` | GitHub Environment `production` **secrets** → Pages 비밀, `RESEND_API_KEY`는 발송 Worker 비밀에도 넣는다 |
 | `DAILY_FROM`, `DAILY_MAX_SUBSCRIBERS` (일일 메일) | `apps/api/.env` | GitHub Environment `production` **variables**. `DAILY_FROM`이 없으면 구독·발송이 꺼진다 |
+| `ANTHROPIC_API_KEY` (문제 가져오기 해석), `IMPORT_MODEL` (선택) | `apps/api/.env` | GitHub Environment `production` **secret**(`IMPORT_MODEL`은 **variables**) → Pages 비밀. 없으면 가져오기가 꺼진다 |
 | `SESSION_TTL_DAYS` (선택) | `apps/api/.env` | GitHub Environment `production` **variables** |
 | `LLM_QA_SSH_KEY`, `LLM_QA_SSH_HOST` (LLM QA, [0010](docs/decisions/0010-llm-e2e-qa.md)) | — | 저장소 **secrets**. 키는 QA 전용 sshd(127.0.0.1:2222, `ForceCommand` QA 명령, 셸·포워딩 불가)에만 등록하고, 호스트는 Cloudflare Tunnel 주소다(`scripts/llm-qa/tunnel-ssh.sh`). `LLM_QA_SSH_KNOWN_HOSTS`는 저장소 **variables** |
 
@@ -111,6 +112,7 @@
 - **비회원**: 문제·기본 폴더·컬렉션 조회(GET)만. 코드 작성·실행·저장은 로그인 후.
 - **회원**: Google 로그인(Authorization Code + PKCE). 새 계정은 `/signup`에서 필수 동의(만 14세 이상·이용약관·개인정보 수집·이용) 후 가입. 세션은 SQLite + 서명 쿠키(HttpOnly·Secure·SameSite=Lax).
 - **편집 권한**(`users.role = editor`): 문제 추가·수정·삭제, 채점 케이스(보이는·히든), 시작 코드, 컬렉션(공용, 이름의 `/`는 계층). 바꾸면 모든 사용자에게 적용된다. 운영자(`OWNER_EMAIL`)는 가입할 때 편집 권한을 받고 비밀번호 시절의 풀이 기록(`legacy_state`)을 넘겨받는다.
+- **가져온 문제**(#242, `problems.owner_id`): 로그인 사용자(임시 계정 제외)가 외부 문제의 링크·본문을 Claude API로 해석해 만든 비공개 문제. 주인만 보고 고치고 지우며, 공용 목록·카탈로그·R2·컬렉션에 올리지 않는다(저장소의 `PUBLIC`·`VISIBLE` 조건). 남에게는 없는 문제(404)다. 원문 출처(`source`)를 남기고 히든 케이스는 없다. 링크는 `apps/api/src/importer.ts`가 정한 플랫폼 주소만 읽는다.
 - **사용자별 데이터**: 작성 코드·언어·내 테스트 케이스·메모·풀이 시간·마지막 제출(`user_problems`), 폴더(`folders.user_id`, 배치는 `folder_items`), 제출 기록. 탈퇴하면 CASCADE로 지운다. 기본 폴더(틀: `folders.user_id IS NULL`, 배치는 `problems.folder_id`)는 가입할 때 개인 폴더로 복사한다.
 - **관리자 모드**(`/admin`): 마스터 비밀번호 `ACCESS_PASSWORD`로만 연다(상수 시간 비교, IP별 분당 5회·전체 시간당 60회, 12시간짜리 서명 쿠키). 사용자 목록·상세, 편집 권한 부여·회수, 신규 가입 전체 허용·중지.
 - **신규 가입 제어**(`signup_settings`): 기본값은 허용. 마스터가 전체 중지하면 가입 대기 계정을 포함한 신규 가입만 막고, 기존 회원 로그인·세션은 유지한다. 설정은 DB에 저장한다. 이메일 블랙리스트는 사용하지 않는다.

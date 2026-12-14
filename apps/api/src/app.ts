@@ -77,6 +77,10 @@ import {
   PRIVACY_VERSION,
   TEMPORARY_EMAIL_DOMAIN,
   isTemporaryEmail,
+  ImportDraft,
+  ImportRequest,
+  MAX_OWNED_PROBLEMS,
+  OwnedProblemSummary,
 } from '@solveline/shared';
 import type { Config } from './config.ts';
 import { SignupSettingsStore, CollectionStore, FolderStore, ProblemStore, StoreError, UserStore, type GoogleProfile } from './db.ts';
@@ -92,10 +96,11 @@ import { sqliteSql, type Sql } from './sql.ts';
 import type { ObjectStore } from '@solveline/judge/r2';
 import { confirmMail, DailyStore, escapeHtml, kstDate, normalizeEmail, problemMail, runDailyTick, sendFirstProblem, verifyWebhook } from './daily.ts';
 import { MailSendError, ResendSender, type MailSender } from './mail-sender.ts';
+import { claudeExtractor, createImporter, ImportError, type ProblemImporter } from './importer.ts';
 import { log } from './redact.ts';
 import { decodeJson, encodeJson, randomInt, sha256Hex } from './crypto.ts';
 
-type Status = 400 | 401 | 403 | 404 | 409 | 429 | 500 | 502 | 503;
+type Status = 400 | 401 | 403 | 404 | 409 | 422 | 429 | 500 | 502 | 503;
 
 export type AppDeps = {
   config: Config;
@@ -114,6 +119,8 @@ export type AppDeps = {
   google?: GoogleClient | null;
   /** 테스트에서 Resend 대신 끼워 넣는다. 없으면 config.daily로 만든다 */
   mailSender?: MailSender | null;
+  /** 테스트에서 Claude API 대신 끼워 넣는다. 없으면 config.importer로 만든다(없으면 가져오기가 꺼진다) */
+  importer?: ProblemImporter | null;
   now?: () => number;
 };
 
@@ -210,6 +217,10 @@ export function createApp(deps: AppDeps) {
   const daily = new DailyStore(sql);
   const dailyConfig = config.daily;
   const mailSender = deps.mailSender === undefined ? (dailyConfig ? new ResendSender(dailyConfig.resendApiKey) : null) : deps.mailSender;
+  const importer = deps.importer === undefined ? (config.importer ? createImporter(claudeExtractor(config.importer)) : null) : deps.importer;
+  // 문제 가져오기(해석 비용): 사용자별 시간당 10회, 하루 30회
+  const importLimit = limiter('import', 10, 3_600_000);
+  const importDayLimit = limiter('import-day', 30, 86_400_000);
 
   const app = new Hono<Env>();
 
@@ -217,6 +228,7 @@ export function createApp(deps: AppDeps) {
   app.use('/api/*', cors({ origin: config.webOrigin, credentials: true, allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], allowHeaders: ['content-type', 'x-draft-owner'] }));
   app.onError((err, c) => {
     if (err instanceof StoreError) return fail(c, err.code === 'duplicate_name' ? 409 : 400, err.code, err.message);
+    if (err instanceof ImportError) return fail(c, err.status, err.code, err.message);
     if (err instanceof JudgeError) return fail(c, err.status === 400 || err.status === 404 || err.status === 409 ? err.status : 502, err.code, err.message);
     log.error(`[api] ${c.req.path}`, err);
     return fail(c, 500, 'internal', '요청을 처리하지 못했습니다.');
@@ -307,7 +319,7 @@ export function createApp(deps: AppDeps) {
   /** 일일 미니 문제는 카탈로그(목록)에 없으므로 링크로 연 문제 내용을 여기서 준다. id는 추측할 수 없는 UUID다 */
   app.get('/api/public/daily/problems/:id', async (c) => {
     const id = c.req.param('id');
-    const p = (await daily.isBankProblem(id)) ? await problems.catalogProblem(id) : null;
+    const p = (await daily.isBankProblem(id)) ? await problems.catalogProblem(id, null) : null;
     return p ? ok(c, CatalogProblem, p) : fail(c, 404, 'not_found', '없는 문제입니다.');
   });
 
@@ -368,6 +380,7 @@ export function createApp(deps: AppDeps) {
       googleEnabled: !!google,
       signupEnabled: await signupSettings.enabled(),
       contactEmail: config.contactEmail,
+      importEnabled: !!importer,
       termsVersion: TERMS_VERSION,
       privacyVersion: PRIVACY_VERSION,
     }),
@@ -885,6 +898,47 @@ export function createApp(deps: AppDeps) {
     return st ? ok(c, MyProblemState, st) : fail(c, 404, 'not_found', '없는 문제입니다.');
   });
 
+  // ─── 문제 가져오기(#242): 외부 문제를 그 사용자만 보는 비공개 문제로. 카탈로그·R2·컬렉션에는 올리지 않는다 ───
+  app.get('/api/me/imports', async (c) => ok(c, z.array(OwnedProblemSummary), await problems.ownedSummaries(c.get('userId'))));
+
+  /** 내가 가져온 문제의 내용(카탈로그 대신). 남의 문제·공용 문제는 404 */
+  app.get('/api/me/imports/:id', async (c) => {
+    const p = await problems.catalogProblem(c.req.param('id'), c.get('userId'));
+    return p?.owned ? ok(c, CatalogProblem, p) : fail(c, 404, 'not_found', '없는 문제입니다.');
+  });
+
+  /** 가져오기를 쓸 수 있는 계정인지(임시 계정은 해석 비용 때문에 막는다) */
+  const importBlocked = async (c: Context<Env>) => {
+    if (!importer) return fail(c, 503, 'import_disabled', '문제 가져오기를 쓸 수 없어요.');
+    const user = await users.byId(c.get('userId'));
+    if (!user || isTemporaryEmail(user.email)) return fail(c, 403, 'import_temporary', '문제 가져오기는 Google 계정으로 가입한 뒤 쓸 수 있어요.');
+    if ((await problems.ownedCount(user.id)) >= MAX_OWNED_PROBLEMS) return fail(c, 409, 'import_full', `가져온 문제는 ${MAX_OWNED_PROBLEMS}개까지 둘 수 있어요. 안 쓰는 문제를 지워 주세요.`);
+    return null;
+  };
+
+  /** 링크·본문을 해석해 초안을 돌려준다(저장하지 않는다) */
+  app.post('/api/me/imports/parse', async (c) => {
+    const blocked = await importBlocked(c);
+    if (blocked) return blocked;
+    const body = await readJson(c, ImportRequest);
+    if (!body) return fail(c, 400, 'invalid_request', '문제 링크나 본문을 넣어 주세요.');
+    const retry = (await importLimit.hit(c.get('userId'), now())) || (await importDayLimit.hit(c.get('userId'), now()));
+    if (retry) {
+      c.header('Retry-After', String(retry));
+      return fail(c, 429, 'rate_limited', '가져오기를 너무 자주 했어요. 잠시 후 다시 시도해 주세요.');
+    }
+    return ok(c, ImportDraft, await importer!.parse(body));
+  });
+
+  /** 미리 본 초안을 내 비공개 문제로 저장한다 */
+  app.post('/api/me/imports', async (c) => {
+    const blocked = await importBlocked(c);
+    if (blocked) return blocked;
+    const draft = await readJson(c, ImportDraft);
+    if (!draft) return fail(c, 400, 'invalid_request', '문제 형식이 올바르지 않아요.');
+    return ok(c, Problem, await problems.createOwned(draft, c.get('userId'), new Date(now())));
+  });
+
   // ─── 문제(공용) + 내 풀이 상태 (예전 웹 호환: 합친 결과를 한 번에) ───
   app.get('/api/problems', async (c) => ok(c, z.array(ProblemSummary), await problems.list(viewer(c))));
 
@@ -928,9 +982,13 @@ export function createApp(deps: AppDeps) {
     return p ? ok(c, Problem, p) : fail(c, 404, 'not_found', '없는 문제입니다.');
   });
 
-  app.delete('/api/problems/:id', editorOnly, async (c) =>
-    await problems.delete(c.req.param('id')!) ? c.json({ data: { deleted: true } }) : fail(c, 404, 'not_found', '없는 문제입니다.'),
-  );
+  /** 내가 가져온 문제는 주인이, 공용 문제는 편집 권한자가 지운다 */
+  app.delete('/api/problems/:id', async (c) => {
+    const id = c.req.param('id');
+    if ((await problems.ownerOf(id)) === c.get('userId')) return (await problems.deleteOwned(id, c.get('userId'))) ? c.json({ data: { deleted: true } }) : fail(c, 404, 'not_found', '없는 문제입니다.');
+    if (!c.get('editor')) return fail(c, 403, 'editor_required', '편집 권한이 필요합니다.');
+    return (await problems.delete(id)) ? c.json({ data: { deleted: true } }) : fail(c, 404, 'not_found', '없는 문제입니다.');
+  });
 
   // ─── 폴더(사용자별 개인 정리, 비회원은 기본 폴더를 본다) ───
   app.get('/api/folders', async (c) => ok(c, z.array(Folder), await folders.list(viewer(c))));
@@ -992,18 +1050,18 @@ export function createApp(deps: AppDeps) {
   const jsonBody = (body: BodyInit | null) => new Response(body, { headers: { 'content-type': 'application/json; charset=utf-8' } });
 
   app.get('/api/problems/:id/hidden', editorOnly, async (c) => {
-    const ref = await problems.hiddenRef(c.req.param('id')!);
+    const ref = await problems.hiddenRef(c.req.param('id')!, c.get('userId'));
     if (ref === false) return fail(c, 404, 'not_found', '없는 문제입니다.');
     const res = ref ? await judge.testsetStream(ref.hash) : null;
     return res ? jsonBody(res.body) : ok(c, HiddenCases, { cases: [] });
   });
 
   app.put('/api/problems/:id/hidden', editorOnly, async (c) => {
-    if ((await problems.hiddenRef(c.req.param('id')!)) === false) return fail(c, 404, 'not_found', '없는 문제입니다.');
+    if ((await problems.hiddenRef(c.req.param('id')!, c.get('userId'))) === false) return fail(c, 404, 'not_found', '없는 문제입니다.');
     const body = c.req.raw.body;
     if (!body) return fail(c, 400, 'invalid_request', '히든 케이스 형식이 올바르지 않습니다.');
     const { ref, response } = await judge.putTestsetStream(body);
-    await problems.setHidden(c.req.param('id')!, ref);
+    await problems.setHidden(c.req.param('id')!, ref, c.get('userId'));
     return jsonBody(response.body);
   });
 

@@ -42,6 +42,9 @@ import {
   type ProblemInput,
   type ProblemPatch,
   type RunRequest,
+  ImportDraft,
+  OwnedProblemSummary,
+  type ImportRequest,
 } from '@solveline/shared';
 
 export class ApiError extends Error {
@@ -113,9 +116,12 @@ async function isSignedIn() {
 const FRESH_MS = 2 * 60_000;
 let freshUntil = 0;
 let indexMemo: { at: number; promise: Promise<CatalogIndex> } | null = null;
+/** 내가 가져온 비공개 문제 목록(카탈로그에 없다). 목록·문제 열기가 함께 쓴다 */
+let ownedMemo: { at: number; promise: Promise<OwnedProblemSummary[]> } | null = null;
 const catalogChanged = () => {
   freshUntil = Date.now() + FRESH_MS;
   indexMemo = null;
+  ownedMemo = null;
 };
 const changesCatalog = <T>(p: Promise<T>) =>
   p.then((v) => {
@@ -133,10 +139,21 @@ function catalogIndex(): Promise<CatalogIndex> {
   return promise;
 }
 
+/** 내가 가져온 문제 목록(로그인했을 때만, 30초 동안 한 번만 받는다) */
+async function ownedProblems(): Promise<OwnedProblemSummary[]> {
+  if (!(await isSignedIn())) return [];
+  if (ownedMemo && Date.now() - ownedMemo.at < 30_000) return ownedMemo.promise;
+  const promise = request(z.array(OwnedProblemSummary), '/api/me/imports', { cache: 'no-store' });
+  ownedMemo = { at: Date.now(), promise };
+  promise.catch(() => (ownedMemo = null));
+  return promise;
+}
+
 /** 버전이 붙은 상세는 브라우저·엣지가 오래 캐시한다. 그 사이 목록이 바뀌었으면 목록을 새로 받아 다시 읽는다. */
 async function catalogProblem(id: string): Promise<CatalogProblem> {
   const version = (await catalogIndex()).problems.find((p) => p.id === id)?.version;
-  // 목록에 없는 문제는 일일 미니 문제일 수 있다(메일·인박스 링크로만 연다)
+  // 목록에 없는 문제는 내가 가져온 비공개 문제(주인만 읽는다)이거나 일일 미니 문제(메일·인박스 링크로만 연다)일 수 있다
+  if (!version && (await ownedProblems()).some((p) => p.id === id)) return request(CatalogProblem, `/api/me/imports/${enc(id)}`, { cache: 'no-store' });
   if (!version) return request(CatalogProblem, `/api/public/daily/problems/${enc(id)}`).catch(() => request(CatalogProblem, `/api/catalog/problems/${enc(id)}`, { cache: 'no-store' }));
   try {
     const query = version ? `?v=${version}` : '';
@@ -161,8 +178,8 @@ export const api = {
   signupCancel: () => request(z.object({ cancelled: z.boolean() }), '/api/auth/signup/cancel', json('POST')),
   runtime: () => request(Runtime, '/api/runtime'),
   problems: async (): Promise<ProblemSummary[]> => {
-    const [index, mine] = await Promise.all([catalogIndex(), isSignedIn().then((s) => (s ? request(z.array(MyProblemSummary), '/api/me/problems') : null))]);
-    return mergeSummaries(index.problems, mine);
+    const [index, mine, owned] = await Promise.all([catalogIndex(), isSignedIn().then((s) => (s ? request(z.array(MyProblemSummary), '/api/me/problems') : null)), ownedProblems()]);
+    return mergeSummaries(index.problems, mine, owned);
   },
   setBookmark: (id: string, bookmarked: boolean, owner: string) => request(Bookmark, `/api/problems/${encodeURIComponent(id)}/bookmark`, { ...json('PUT', { bookmarked }), headers: { 'X-Draft-Owner': owner }, keepalive: true }),
   problem: async (id: string): Promise<Problem> => {
@@ -178,6 +195,10 @@ export const api = {
     return SHARED_FIELDS.some((k) => k in patch) ? changesCatalog(req) : req;
   },
   deleteProblem: (id: string) => changesCatalog(request(z.object({ deleted: z.boolean() }), `/api/problems/${encodeURIComponent(id)}`, { method: 'DELETE' })),
+  /** 문제 가져오기: 링크·본문을 해석한 초안(저장하지 않는다). 해석에 수십 초 걸릴 수 있다 */
+  parseImport: (r: ImportRequest) => request(ImportDraft, '/api/me/imports/parse', json('POST', r)),
+  /** 초안을 내 비공개 문제로 저장한다 */
+  saveImport: (d: ImportDraft) => changesCatalog(request(Problem, '/api/me/imports', json('POST', d))),
   run: (r: RunRequest) => request(RunResult, '/api/run', json('POST', r)),
   /** 제출 큐: 바로 id를 받고, submission(id)로 결과를 조회한다 */
   /** 긴 조회: 짧은 실행은 제출 요청 하나로 결과까지 받고, 아니면 상태가 바뀔 때까지(최대 25초) 서버가 기다렸다 답한다 */

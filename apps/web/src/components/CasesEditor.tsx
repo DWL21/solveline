@@ -197,6 +197,7 @@ export function CasesEditor({
   cases,
   myCases,
   hidden,
+  hiddenEditable = true,
   timeLimitMs,
   onTimeLimit,
   onParams,
@@ -212,6 +213,8 @@ export function CasesEditor({
   cases: TestCase[];
   myCases: TestCase[];
   hidden: TestsetRef | null;
+  /** 히든 채점 케이스를 편집 모드에서 보여 줄지(내가 가져온 문제에는 없다) */
+  hiddenEditable?: boolean;
   timeLimitMs: number;
   onTimeLimit: (ms: number) => void;
   onParams: (p: string[]) => void;
@@ -263,7 +266,7 @@ export function CasesEditor({
       </section>
       )}
 
-      {editing && <HiddenCases problemId={problemId} mode={mode} params={params} summary={hidden} />}
+      {editing && hiddenEditable && <HiddenCases problemId={problemId} mode={mode} params={params} summary={hidden} />}
     </div>
   );
 }

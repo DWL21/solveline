@@ -12,8 +12,11 @@ import {
   type CodeSet,
   type CollectionInput,
   type Language,
+  type ImportDraft,
   type LastSubmission,
+  type OwnedProblemSummary,
   type ProblemInput,
+  type ProblemSource,
   type ProblemPatch,
   type ProblemSummary,
   type ProblemTimer,
@@ -42,6 +45,10 @@ type Row = {
   body: string;
   created_at: string;
   updated_at: string;
+  /** 가져온 비공개 문제의 주인(공용 문제는 null) */
+  owner_id: string | null;
+  /** 가져온 문제의 출처(ProblemSource JSON) */
+  source: string | null;
 };
 
 /** 공용 문제 내용. code는 시작 코드다. */
@@ -80,6 +87,10 @@ async function initializeFolders(sql: Sql, userId: string): Promise<void> {
  */
 /** 일일 미니 문제(daily_bank)가 아닌 문제. 미니 문제는 일반 목록·카탈로그에 나오지 않는다 */
 const NOT_DAILY = 'NOT EXISTS (SELECT 1 FROM daily_bank d WHERE d.problem_id = p.id)';
+/** 공용 목록·카탈로그에 올리는 문제: 일일 미니 문제와 사용자가 가져온 비공개 문제(owner_id)를 뺀다 */
+const PUBLIC = `p.owner_id IS NULL AND ${NOT_DAILY}`;
+/** 이 사용자(비회원이면 null)가 볼 수 있는 문제: 공용이거나 내가 가져온 문제 */
+const VISIBLE = '(p.owner_id IS NULL OR p.owner_id = ?)';
 
 export class ProblemStore {
   constructor(private readonly sql: Sql) {}
@@ -114,7 +125,7 @@ export class ProblemStore {
 
   /** 문제 하나의 내 상태. 문제가 없으면 null */
   async myState(id: string, userId: string): Promise<MyProblemState | null> {
-    if (!(await this.exists(id))) return null;
+    if (!(await this.exists(id, userId))) return null;
     const [st, folderId] = await Promise.all([this.state(id, userId), this.folderOf(id, userId)]);
     return {
       folderId,
@@ -143,39 +154,80 @@ export class ProblemStore {
       starterCode: b.code,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
+      // 비공개 문제에만 붙인다(공용 문제의 카탈로그 내용·version이 바뀌지 않게)
+      ...(row.owner_id ? { owned: true as const, source: parse<ProblemSource>(row.source) ?? { platform: 'other' as const, url: null, ref: '' } } : {}),
     };
   }
 
-  /** 공용 문제 내용(사용자 상태 없음) */
-  async catalogProblem(id: string): Promise<CatalogProblem | null> {
-    const row = await this.row(id);
+  /** 문제 내용(사용자 상태 없음). viewer가 볼 수 없는 비공개 문제면 null */
+  async catalogProblem(id: string, viewer: string | null): Promise<CatalogProblem | null> {
+    const row = await this.row(id, viewer);
     return row ? this.toCatalog(row) : null;
+  }
+
+  /** 내가 가져온 비공개 문제 목록(제목순) */
+  async ownedSummaries(userId: string): Promise<OwnedProblemSummary[]> {
+    const rows = await this.sql.all<Row>('SELECT id, title, folder_id, mode, language, updated_at FROM problems WHERE owner_id = ? ORDER BY title', userId);
+    return rows.map((r) => ({ id: r.id, title: r.title, folderId: null, mode: r.mode as Problem['mode'], language: r.language as Language, updatedAt: r.updated_at }));
+  }
+
+  async ownedCount(userId: string): Promise<number> {
+    return (await this.sql.value<number>('SELECT COUNT(*) FROM problems WHERE owner_id = ?', userId)) ?? 0;
+  }
+
+  /** 가져온 문제를 그 사용자만 보는 비공개 문제로 저장한다. 히든 케이스는 없다(예제만). */
+  async createOwned(draft: ImportDraft, userId: string, now = new Date()): Promise<Problem> {
+    const id = crypto.randomUUID();
+    const ts = now.toISOString();
+    const body: Body = {
+      description: draft.description,
+      params: draft.mode === 'function' ? draft.params : [],
+      timeLimitMs: draft.timeLimitMs,
+      cases: draft.cases.map((c) => ({ ...c, hidden: false })),
+      code: draft.starterCode,
+      hiddenTestset: null,
+    };
+    await this.sql.batch([
+      stmt('INSERT INTO problems (id, title, folder_id, mode, language, body, created_at, updated_at, owner_id, source) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)', id, draft.title, draft.mode, draft.language, JSON.stringify(body), ts, ts, userId, JSON.stringify(draft.source)),
+      this.upsertState(id, userId, { language: draft.language }, now),
+    ]);
+    return (await this.get(id, userId))!;
+  }
+
+  /** 내가 가져온 문제를 지운다(내 풀이 상태·제출 기록의 연결도 함께) */
+  async deleteOwned(id: string, userId: string): Promise<boolean> {
+    return (await this.sql.run('DELETE FROM problems WHERE id = ? AND owner_id = ?', id, userId)).changes > 0;
+  }
+
+  /** 비공개 문제의 주인(공용 문제나 없는 문제면 null) */
+  async ownerOf(id: string): Promise<string | null> {
+    return (await this.sql.value<string | null>('SELECT owner_id FROM problems WHERE id = ?', id)) ?? null;
   }
 
   /** 모든 공용 문제(제목순). 카탈로그 게시에 쓴다. 일일 미니 문제는 받은 사람만 링크로 열므로 뺀다. */
   async catalogProblems(): Promise<CatalogProblem[]> {
-    return (await this.sql.all<Row>(`SELECT * FROM problems p WHERE ${NOT_DAILY} ORDER BY title`)).map((r) => this.toCatalog(r));
+    return (await this.sql.all<Row>(`SELECT * FROM problems p WHERE ${PUBLIC} ORDER BY title`)).map((r) => this.toCatalog(r));
   }
 
-  /** 카탈로그에 게시할 문제 하나(일일 미니 문제면 null → 목록에서 뺀다) */
+  /** 카탈로그에 게시할 문제 하나(일일 미니 문제·비공개 문제면 null → 목록에서 뺀다) */
   async publicCatalogProblem(id: string): Promise<CatalogProblem | null> {
-    const row = await this.sql.get<Row>(`SELECT * FROM problems p WHERE id = ? AND ${NOT_DAILY}`, id);
+    const row = await this.sql.get<Row>(`SELECT * FROM problems p WHERE id = ? AND ${PUBLIC}`, id);
     return row ? this.toCatalog(row) : null;
   }
 
   /** userId가 null이면 비회원: 풀이 상태 없이 문제만(폴더는 틀 배치) */
   async list(userId: string | null): Promise<ProblemSummary[]> {
     const rows = await this.sql.all<Row & { my_language: string | null; timer: string | null; last_submission: string | null; bookmark_id: string | null }>(
-      `SELECT p.id, p.title, CASE WHEN ? IS NULL THEN p.folder_id WHEN u.folders_initialized = 0 AND p.folder_id IS NOT NULL THEN u.id || ':' || p.folder_id ELSE f.folder_id END AS folder_id, p.mode, p.language, p.updated_at,
+      `SELECT p.id, p.title, p.owner_id, CASE WHEN ? IS NULL THEN p.folder_id WHEN u.folders_initialized = 0 AND p.folder_id IS NOT NULL THEN u.id || ':' || p.folder_id ELSE f.folder_id END AS folder_id, p.mode, p.language, p.updated_at,
               s.language AS my_language, s.timer, s.last_submission, b.problem_id AS bookmark_id
        FROM problems p
        LEFT JOIN user_problems s ON s.problem_id = p.id AND s.user_id = ?
        LEFT JOIN bookmarks b ON b.problem_id = p.id AND b.user_id = ?
        LEFT JOIN folder_items f ON f.problem_id = p.id AND f.user_id = ?
        LEFT JOIN users u ON u.id = ?
-       WHERE ${NOT_DAILY}
+       WHERE ${NOT_DAILY} AND ${VISIBLE}
        ORDER BY p.title`,
-      ...new Array<string | null>(5).fill(userId),
+      ...new Array<string | null>(6).fill(userId),
     );
     return rows.map((r) => ({
       id: r.id,
@@ -187,22 +239,29 @@ export class ProblemStore {
       lastSubmission: parse<LastSubmission>(r.last_submission),
       timer: parse<ProblemTimer>(r.timer) ?? EMPTY_TIMER,
       updatedAt: r.updated_at,
+      ...(r.owner_id ? { owned: true as const } : {}),
     }));
   }
 
   async setBookmark(id: string, userId: string, bookmarked: boolean) {
-    if (!(await this.exists(id))) return false;
+    if (!(await this.exists(id, userId))) return false;
     if (bookmarked) await this.sql.run('INSERT OR IGNORE INTO bookmarks (user_id, problem_id) VALUES (?, ?)', userId, id);
     else await this.sql.run('DELETE FROM bookmarks WHERE user_id = ? AND problem_id = ?', userId, id);
     return true;
   }
 
-  private row(id: string) {
-    return this.sql.get<Row>('SELECT * FROM problems WHERE id = ?', id);
+  /** viewer가 볼 수 있는 문제(공용이거나 viewer가 가져온 문제). 남의 비공개 문제는 없는 문제처럼 다룬다 */
+  private row(id: string, viewer: string | null) {
+    return this.sql.get<Row>(`SELECT * FROM problems p WHERE id = ? AND ${VISIBLE}`, id, viewer);
   }
 
-  async exists(id: string) {
-    return (await this.sql.value<number>('SELECT 1 FROM problems WHERE id = ?', id)) !== undefined;
+  /** 공용 문제만(관리자 모드·편집 권한자의 공용 데이터 변경) */
+  private publicRow(id: string) {
+    return this.sql.get<Row>('SELECT * FROM problems p WHERE id = ? AND p.owner_id IS NULL', id);
+  }
+
+  async exists(id: string, viewer: string | null) {
+    return (await this.sql.value<number>(`SELECT 1 FROM problems p WHERE id = ? AND ${VISIBLE}`, id, viewer)) !== undefined;
   }
 
   private body(row: Row): Body {
@@ -237,7 +296,7 @@ export class ProblemStore {
 
   async get(id: string, userId: string | null): Promise<Problem | null> {
     // 웹이 카탈로그와 내 상태를 합치는 것과 같은 방식으로 만든다.
-    const p = await this.catalogProblem(id);
+    const p = await this.catalogProblem(id, userId);
     if (!p) return null;
     return Problem.parse(mergeProblem(p, userId ? await this.myState(id, userId) : null));
   }
@@ -302,7 +361,7 @@ export class ProblemStore {
 
   /** 공용 문제 내용만 바꾼다(사용자 상태는 건드리지 않는다) */
   async updateShared(id: string, input: ProblemInput, hiddenRef: TestsetRef | null, now = new Date()): Promise<boolean> {
-    const row = await this.row(id);
+    const row = await this.publicRow(id);
     if (!row) return false;
     const body = this.toBody(input, this.body(row), hiddenRef);
     await this.sql.run('UPDATE problems SET title = ?, mode = ?, language = ?, body = ?, updated_at = ? WHERE id = ?', input.title, input.mode, input.language, JSON.stringify(body), now.toISOString(), id);
@@ -311,13 +370,13 @@ export class ProblemStore {
 
   /**
    * 자동 저장. 작성 코드·언어·내 케이스·메모는 언제나 그 사용자 것으로 저장하고, 문제 내용은 편집 권한이 있을 때만 바꾼다
-   * (권한 없는 사용자가 보낸 내용 변경은 무시한다).
+   * (권한 없는 사용자가 보낸 내용 변경은 무시한다). 내가 가져온 비공개 문제는 편집 권한 없이도 내용을 바꾼다.
    */
   async update(id: string, input: ProblemInput, userId: string, editor: boolean, hiddenRef?: TestsetRef | null, now = new Date()): Promise<Problem | null> {
-    const row = await this.row(id);
+    const row = await this.row(id, userId);
     if (!row) return null;
     const writes: Stmt[] = [];
-    if (editor) {
+    if (editor || row.owner_id === userId) {
       const prev = this.body(row);
       const next = this.toBody(input, prev, hiddenRef);
       if (row.title !== input.title || row.mode !== input.mode || JSON.stringify(prev) !== JSON.stringify(next))
@@ -348,21 +407,21 @@ export class ProblemStore {
 
   /** 시작 코드만 바꾼다(마스터·편집 권한자) */
   async setStarter(id: string, code: CodeSet, now = new Date()): Promise<boolean> {
-    const row = await this.row(id);
+    const row = await this.publicRow(id);
     if (!row) return false;
     await this.sql.run('UPDATE problems SET body = ?, updated_at = ? WHERE id = ?', JSON.stringify({ ...this.body(row), code }), now.toISOString(), id);
     return true;
   }
 
-  /** 히든 테스트셋 참조. 문제가 없으면 false */
-  async hiddenRef(id: string): Promise<TestsetRef | null | false> {
-    const row = await this.row(id);
+  /** 히든 테스트셋 참조. 문제가 없으면(viewer가 볼 수 없으면) false */
+  async hiddenRef(id: string, viewer: string | null): Promise<TestsetRef | null | false> {
+    const row = await this.row(id, viewer);
     return row ? this.body(row).hiddenTestset : false;
   }
 
   /** 히든 테스트셋을 바꾼다(judge에 저장한 참조). 문제가 없으면 false */
-  async setHidden(id: string, ref: TestsetRef | null, now = new Date()): Promise<boolean> {
-    const row = await this.row(id);
+  async setHidden(id: string, ref: TestsetRef | null, viewer: string | null, now = new Date()): Promise<boolean> {
+    const row = await this.row(id, viewer);
     if (!row) return false;
     await this.sql.run('UPDATE problems SET body = ?, updated_at = ? WHERE id = ?', JSON.stringify({ ...this.body(row), hiddenTestset: ref }), now.toISOString(), id);
     return true;
@@ -370,20 +429,20 @@ export class ProblemStore {
 
   /** 풀이 시간 저장(사용자별) */
   async setTimer(id: string, timer: ProblemTimer, userId: string): Promise<ProblemTimer | null> {
-    if (!(await this.exists(id))) return null;
+    if (!(await this.exists(id, userId))) return null;
     await this.sql.batch([this.upsertState(id, userId, { timer: JSON.stringify(timer) })]);
     return timer;
   }
 
   /** 채점 결과로 그 사용자의 마지막 제출을 갱신한다 */
   async setLastSubmission(id: string, userId: string, sub: LastSubmission) {
-    if (!(await this.exists(id))) return;
+    if (!(await this.exists(id, userId))) return;
     await this.sql.batch([this.upsertState(id, userId, { last_submission: JSON.stringify(sub) })]);
   }
 
-  /** 편집 권한자만. 모든 사용자의 작성 코드·풀이 시간도 함께 지워진다. */
+  /** 편집 권한자만(공용 문제만). 모든 사용자의 작성 코드·풀이 시간도 함께 지워진다. */
   async delete(id: string): Promise<boolean> {
-    return (await this.sql.run('DELETE FROM problems WHERE id = ?', id)).changes > 0;
+    return (await this.sql.run('DELETE FROM problems WHERE id = ? AND owner_id IS NULL', id)).changes > 0;
   }
 }
 
@@ -502,7 +561,8 @@ export class CollectionStore {
     if ((await this.sql.value('SELECT 1 FROM collections WHERE id = ?', id)) === undefined) return null;
     const unique = [...new Set(problemIds)];
     if (unique.length) {
-      const found = new Set(await this.sql.column<string>(`SELECT id FROM problems WHERE id IN (${unique.map(() => '?').join(', ')})`, ...unique));
+      // 비공개(가져온) 문제는 공용 컬렉션에 넣지 않는다
+      const found = new Set(await this.sql.column<string>(`SELECT id FROM problems WHERE owner_id IS NULL AND id IN (${unique.map(() => '?').join(', ')})`, ...unique));
       const missing = unique.find((pid) => !found.has(pid));
       if (missing) throw new StoreError('problem_not_found', `없는 문제입니다: ${missing}`);
     }
