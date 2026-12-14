@@ -12,5 +12,12 @@
     "runId": 49299367420,
     "key": "49299367420-llm-49300453451",
     "note": "PR stage report + LLM e2e QA (CI #49299367420, LLM QA #49300453451)"
+  },
+  {
+    "version": "1.0",
+    "date": "2026-12-14T13:51:45Z",
+    "runId": 49300551626,
+    "key": "49300551626",
+    "note": "Post-merge: deployment and production smoke (CI #49300551626)"
   }
 ]
