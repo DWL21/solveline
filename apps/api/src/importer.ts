@@ -65,7 +65,7 @@ const stripTags = (s: string) => decodeEntities(s.replace(/<br\s*\/?>/gi, '\n').
 export function htmlToText(html: string): string {
   const text = html
     .replace(/<(script|style|noscript|svg|head|nav|footer|button|form)\b[\s\S]*?<\/\1>/gi, '')
-    .replace(/<pre\b[^>]*>([\s\S]*?)<\/pre>/gi, (_, x: string) => `\n\`\`\`\n${stripTags(x).replace(/^\n+|\s+$/g, '')}\n\`\`\`\n`)
+    .replace(/<pre\b[^>]*>([\s\S]*?)<\/pre>/gi, (_, x: string) => `\n\`\`\`\n${stripTags(x).replace(/^\n+/, '').trimEnd()}\n\`\`\`\n`)
     .replace(/<img\b[^>]*?alt="([^"]*)"[^>]*>/gi, ' [그림: $1] ')
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/<\/(p|div|h[1-6]|li|tr|section|table|ul|ol|blockquote)>/gi, '\n')
