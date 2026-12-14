@@ -37,6 +37,11 @@ export class WorkspacePage {
     await this.page.keyboard.insertText(code);
   }
 
+  /** 넓은 화면: 에디터 넓게 보기(문제 설명을 접는다)를 켜거나 끈다 */
+  async setEditorWide(on: boolean) {
+    await this.page.getByRole('button', { name: on ? '에디터 넓게 보기' : '문제 같이 보기' }).click();
+  }
+
   async language(name: 'Java' | 'Python3') {
     await this.page.getByRole('combobox', { name: '언어' }).selectOption({ label: name });
   }

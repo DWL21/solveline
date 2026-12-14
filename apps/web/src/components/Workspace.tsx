@@ -63,8 +63,11 @@ function runStateOf(s: Submission, submit: boolean, cases: TestCase[], d: Proble
   return submit ? { kind: 'graded', result: s.result, language: s.language, score: s.score ?? 0 } : done();
 }
 
-/** 휴대폰 폭의 화면 탭(문제·코드·결과)과, 코드를 쓰는 동안 주변 막대를 숨기는 표시를 관리한다. */
-function usePanes(narrow: boolean) {
+/**
+ * 휴대폰 폭의 화면 탭(문제·코드·결과)과, 코드를 쓰는 동안 주변 막대를 숨기는 표시를 관리한다.
+ * editorWide: 넓은 화면의 "에디터 넓게 보기"(문제 설명·앱 상단바를 접는다).
+ */
+function usePanes(narrow: boolean, editorWide: boolean) {
   const narrowRef = useRef(narrow);
   narrowRef.current = narrow;
   const [pane, setPane] = useState<Pane>('problem');
@@ -90,7 +93,7 @@ function usePanes(narrow: boolean) {
   const typing = narrow && pane === 'code' && editorFocused;
   useEffect(() => {
     const root = document.documentElement;
-    if (codeFocus) root.dataset.codeFocus = '';
+    if (codeFocus || editorWide) root.dataset.codeFocus = '';
     else delete root.dataset.codeFocus;
     if (typing) root.dataset.typing = '';
     else delete root.dataset.typing;
@@ -98,7 +101,7 @@ function usePanes(narrow: boolean) {
       delete root.dataset.codeFocus;
       delete root.dataset.typing;
     };
-  }, [codeFocus, typing]);
+  }, [codeFocus, editorWide, typing]);
   return { pane, selectPane, unseen, showResult, markUnseenIfHidden, codeFocus, setEditorFocused };
 }
 
@@ -274,7 +277,10 @@ function Editor({ problem, onDeleted, onNext, onList }: Readonly<{ problem: Prob
   const [resets, setResets] = useState(0);
   // 휴대폰 폭: 문제·코드·결과를 탭으로 나눠 한 번에 하나만 크게 보여 준다
   const narrow = useNarrow();
-  const panes = usePanes(narrow);
+  // 넓은 화면(태블릿·데스크톱): 문제 설명을 접고 에디터·실행 결과만 화면 가득 보는 모드
+  const [wide, setWide] = useState(false);
+  const editorWide = wide && !narrow;
+  const panes = usePanes(narrow, editorWide);
   const showCases = useCallback(() => setTab('cases'), []);
   const runner = useRunner({
     problem,
@@ -351,13 +357,13 @@ function Editor({ problem, onDeleted, onNext, onList }: Readonly<{ problem: Prob
       <div ref={rowRef} className="relative flex min-h-0 flex-1 flex-col md:flex-row" style={{ '--left': `${layout.leftPct}%` } as React.CSSProperties}>
         <Paused solve={solve} />
         {/* 왼쪽: 문제 설명 / 테스트 케이스 */}
-        <section className={paneClass(narrow, panes.pane === 'problem', 'flex min-h-0 flex-1 flex-col', 'flex min-h-[260px] flex-col md:w-(--left) md:min-w-[280px] md:shrink-0')}>
+        <section className={paneClass(narrow, panes.pane === 'problem', 'flex min-h-0 flex-1 flex-col', editorWide ? 'hidden' : 'flex min-h-[260px] flex-col md:w-(--left) md:min-w-[280px] md:shrink-0')}>
           <ProblemTabs tab={tab} onTab={setTab} guest={guest} draft={draft} />
           <div className="min-h-0 flex-1 overflow-y-auto bg-panel">
             <ProblemBody tab={tab} problem={problem} draft={draft} patch={patch} guest={guest} editing={editing} />
           </div>
         </section>
-        {!narrow && <Splitter direction="vertical" container={rowRef} value={layout.leftPct} defaultValue={DEFAULT_LAYOUT.leftPct} label="문제·에디터 너비" onChange={(v) => setLayout('leftPct', v)} />}
+        {!narrow && !editorWide && <Splitter direction="vertical" container={rowRef} value={layout.leftPct} defaultValue={DEFAULT_LAYOUT.leftPct} label="문제·에디터 너비" onChange={(v) => setLayout('leftPct', v)} />}
         {/* 오른쪽: 에디터 + 실행 결과 */}
         <CodePane
           narrow={narrow}
@@ -371,6 +377,8 @@ function Editor({ problem, onDeleted, onNext, onList }: Readonly<{ problem: Prob
           editorPct={layout.editorPct}
           onEditorPct={(v) => setLayout('editorPct', v)}
           footer={footer}
+          editorWide={editorWide}
+          onEditorWide={setWide}
         />
       </div>
       {narrow && footer}
@@ -694,6 +702,8 @@ function CodePane({
   editorPct,
   onEditorPct,
   footer,
+  editorWide,
+  onEditorWide,
 }: Readonly<{
   narrow: boolean;
   pane: Pane;
@@ -706,6 +716,9 @@ function CodePane({
   editorPct: number;
   onEditorPct: (v: number) => void;
   footer: React.ReactNode;
+  /** 에디터 넓게 보기(넓은 화면 전용) */
+  editorWide: boolean;
+  onEditorWide: (wide: boolean) => void;
 }>) {
   const rightRef = useRef<HTMLElement>(null);
   const lang = draft.language;
@@ -714,6 +727,7 @@ function CodePane({
       {!narrow && (
         <div className="pane-title">
           <span>solution.{lang === 'java' ? 'java' : 'py'}</span>
+          <EditorWideToggle wide={editorWide} onChange={onEditorWide} />
         </div>
       )}
       <div className={paneClass(narrow, pane === 'code', 'min-h-0 flex-1', 'min-h-[300px] md:min-h-0')} style={narrow ? undefined : { flex: `${editorPct} 1 0` }}>
@@ -733,6 +747,17 @@ function CodePane({
       </div>
       {!narrow && footer}
     </section>
+  );
+}
+
+/** 에디터 넓게 보기 켜고 끄기. 켜면 문제 설명·앱 상단바를 접고, 끄면 원래 좌우 분할로 돌아간다. */
+function EditorWideToggle({ wide, onChange }: Readonly<{ wide: boolean; onChange: (wide: boolean) => void }>) {
+  const label = wide ? '문제 같이 보기' : '에디터 넓게 보기';
+  return (
+    <button type="button" className="btn-quiet -mr-2 ml-auto px-2.5" aria-pressed={wide} title={label} onClick={() => onChange(!wide)}>
+      <Icon name={wide ? 'collapse' : 'expand'} />
+      {label}
+    </button>
   );
 }
 
