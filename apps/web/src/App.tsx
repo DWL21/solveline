@@ -13,6 +13,7 @@ import { BootScreen, Spinner, WorkspaceSkeleton } from './components/Loading.tsx
 import { Home, scopeList } from './components/Home.tsx';
 import { SubmissionHistoryPage } from './components/SubmissionHistoryPage.tsx';
 import { DailyInboxPage } from './components/DailyInboxPage.tsx';
+import { ImportPage } from './components/ImportPage.tsx';
 import { blankProblem } from './lib/blank.ts';
 import { useDraftSync } from './lib/drafts.ts';
 import { loginHref, useMe } from './lib/me.ts';
@@ -110,6 +111,7 @@ function Shell() {
       </Suspense>
     );
   else if (route.kind === 'inbox') page = <DailyInboxPage />;
+  else if (route.kind === 'import') page = <ImportPage onOpen={(id) => go({ kind: 'problem', id })} />;
   else if (route.kind === 'submissions') page = <SubmissionHistoryPage onPickProblem={(id) => go({ kind: 'problem', id })} />;
   else
     page = (
