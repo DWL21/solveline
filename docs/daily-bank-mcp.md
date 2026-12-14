@@ -113,6 +113,7 @@ printf '%s\n' \
 |---|---|---|
 | `BANK_AGENT_CLI` | `codex` | 쓸 에이전트(`codex`, `claude`) |
 | `BANK_GENERATE_COUNT` | `10` | 한 번에 만들 문제 수(1~99) |
+| `BANK_MODEL` | `gpt-6.2-sol` | Codex 모델 |
 | `BANK_REASONING_EFFORT` | `medium` | Codex 추론 강도 |
 
 에이전트 CLI는 pahidc의 `ubuntu` 사용자로 미리 로그인해 둔다(Codex: `~/.codex/auth.json`). 로그인이 풀리면 자동 제작만 멈추고 메일 발송은 계속된다.

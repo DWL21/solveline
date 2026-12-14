@@ -8,9 +8,12 @@ COUNT="${BANK_GENERATE_COUNT:-10}"
 AGENT="${BANK_AGENT_CLI:-codex}"
 # 문제 품질을 위해 기본은 medium(Codex 기본값은 none일 수 있다)
 EFFORT="${BANK_REASONING_EFFORT:-medium}"
+# Codex 모델. 설치된 CLI의 기본 모델이 바뀌어도 문제 품질이 흔들리지 않게 고정한다
+MODEL="${BANK_MODEL:-gpt-6.2-sol}"
 MCP=/usr/local/bin/solveline-bank-mcp
 [[ "$COUNT" =~ ^[1-9][0-9]?$ ]] || { echo "BANK_GENERATE_COUNT는 1~99입니다." >&2; exit 2; }
 [[ "$EFFORT" =~ ^(none|minimal|low|medium|high|xhigh)$ ]] || { echo "BANK_REASONING_EFFORT 값이 올바르지 않습니다." >&2; exit 2; }
+[[ "$MODEL" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "BANK_MODEL 값이 올바르지 않습니다." >&2; exit 2; }
 
 # 출제 기준과 작업 절차는 MCP 서버(bank_guide 도구, create_daily_batch 프롬프트)가 준다. 여기서는 개수만 정한다
 PROMPT="solveline_bank MCP의 bank_guide 도구를 먼저 호출해 출제 기준과 작업 절차(workflow)를 읽고, 그 절차대로 새 문제 ${COUNT}개를 만들어 저장하라. solveline_bank 도구만 쓰고 셸 명령·파일·인터넷은 쓰지 않는다."
@@ -24,6 +27,7 @@ case "$AGENT" in
   codex)
     exec timeout 50m "$HOME/.local/bin/codex" exec --skip-git-repo-check --sandbox read-only \
       -c approval_policy='"never"' \
+      -c "model=\"$MODEL\"" \
       -c "model_reasoning_effort=\"$EFFORT\"" \
       -c "mcp_servers.solveline_bank.command=\"$MCP\"" \
       -c 'mcp_servers.solveline_bank.args=["--agent","codex"]' \
