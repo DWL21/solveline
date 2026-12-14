@@ -1,10 +1,8 @@
-import Anthropic from '@anthropic-ai/sdk';
-import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
 import { z } from 'zod';
 import { ImportDraft, templateFor, type ImportPlatform, type ImportRequest, type ProblemSource, type TestCase } from '@solveline/shared';
 
 // 문제 가져오기(#242): 외부 플랫폼의 문제 링크나 붙여 넣은 본문을 Solveline 문제 초안으로 바꾼다.
-// 링크는 플랫폼별로 정한 주소만 읽고(SSRF 방지), 해석은 Claude API가 한다. 결과는 저장 전에 사용자가 미리 본다.
+// 링크는 플랫폼별로 정한 주소만 읽고(SSRF 방지), 해석은 Codex 프록시가 한다. 결과는 저장 전에 사용자가 미리 본다.
 // Worker에서도 돌아야 하므로 node:* 를 쓰지 않는다.
 
 export class ImportError extends Error {
@@ -194,29 +192,35 @@ Output fields:
 export type ProblemImporter = { parse(req: ImportRequest): Promise<ImportDraft> };
 export type Extractor = (sourceText: string, hint: { platform: ImportPlatform; url: string | null }) => Promise<Extracted>;
 
-/** Claude API로 본문을 해석한다. 거절·잘림·형식 오류는 사용자에게 붙여 넣기·다시 시도를 안내한다. */
-export function claudeExtractor(cfg: { apiKey: string; model: string }): Extractor {
-  const client = new Anthropic({ apiKey: cfg.apiKey, maxRetries: 1, timeout: 120_000 });
+/** 기존 Codex 프록시의 가져오기 전용 인증값을 쓴다. 원문과 모델 응답은 로그에 남기지 않는다. */
+export function codexExtractor(cfg: { apiKey: string; model: string }, send: Fetch = fetch): Extractor {
+  const schema = JSON.stringify(z.toJSONSchema(Extracted));
   return async (sourceText, hint) => {
-    let res;
+    const prompt = [
+      IMPORT_SYSTEM,
+      'Do not use tools. Return only a JSON object matching this schema, without Markdown fences:',
+      schema,
+      '<source>',
+      JSON.stringify(hint), sourceText,
+      '</source>',
+    ].join('\n');
     try {
-      res = await client.beta.messages.parse({
-        model: cfg.model,
-        max_tokens: 16_000,
-        betas: ['server-side-fallback-2026-07-01'],
-        fallbacks: 'default',
-        output_config: { effort: 'medium', format: betaZodOutputFormat(Extracted) },
-        system: IMPORT_SYSTEM,
-        messages: [{ role: 'user', content: `<source platform="${hint.platform}" url="${hint.url ?? ''}">\n${sourceText}\n</source>` }],
+      const res = await send('https://ocp-codex.simplyimg.com/ask', {
+        method: 'POST',
+        headers: { authorization: `Bearer ${cfg.apiKey}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ model: cfg.model, effort: 'low', prompt }),
+        redirect: 'error',
+        signal: AbortSignal.timeout(95_000),
       });
-    } catch (e) {
-      if (e instanceof Anthropic.RateLimitError) throw new ImportError(503, 'import_busy', '가져오기 요청이 많아요. 잠시 후 다시 시도해 주세요.');
-      if (e instanceof Anthropic.APIError) throw new ImportError(502, 'import_failed', '문제를 해석하지 못했어요. 잠시 후 다시 시도해 주세요.');
-      throw e;
+      if (res.status === 429 || res.status === 503)
+        throw new ImportError(503, 'import_busy', '가져오기 요청이 많아요. 잠시 후 다시 시도해 주세요.');
+      if (!res.ok) throw new Error('Codex request failed');
+      const { answer } = z.object({ answer: z.string() }).parse(await res.json());
+      return Extracted.parse(JSON.parse(answer));
+    } catch (err) {
+      if (err instanceof ImportError) throw err;
+      throw new ImportError(502, 'import_failed', '문제를 해석하지 못했어요. 잠시 후 다시 시도해 주세요.');
     }
-    if (res.stop_reason === 'refusal') throw new ImportError(422, 'import_refused', '이 본문은 해석할 수 없어요. 문제 본문만 붙여 넣어 주세요.');
-    if (res.stop_reason === 'max_tokens' || !res.parsed_output) throw new ImportError(422, 'import_failed', '문제가 너무 길거나 형식을 알아보지 못했어요. 본문만 붙여 넣어 다시 시도해 주세요.');
-    return res.parsed_output;
   };
 }
 

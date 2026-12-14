@@ -53,9 +53,9 @@ const EnvSchema = z.object({
   DAILY_FROM: optionalString,
   /** 구독 상한. Resend 무료 플랜의 하루 100통에서 인증 메일·재시도 몫을 뺀 값 */
   DAILY_MAX_SUBSCRIBERS: positiveNumber(90),
-  /** 문제 가져오기(#242): 외부 문제 본문을 해석하는 Claude API 키. 없으면 가져오기가 꺼진다 */
-  ANTHROPIC_API_KEY: optionalString,
-  /** 해석에 쓰는 모델(기본 claude-opus-5-5) */
+  /** 문제 가져오기(#242): 외부 문제 본문을 해석하는 Codex 프록시 전용 비밀값. 없으면 가져오기가 꺼진다 */
+  IMPORT_CODEX_SECRET: optionalString,
+  /** 해석에 쓰는 모델(기본 gpt-6.2-sol) */
   IMPORT_MODEL: optionalString,
 });
 
@@ -132,7 +132,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       e.RESEND_API_KEY && e.DAILY_FROM
         ? { resendApiKey: e.RESEND_API_KEY, webhookSecret: e.RESEND_WEBHOOK_SECRET ?? null, from: e.DAILY_FROM, maxSubscribers: e.DAILY_MAX_SUBSCRIBERS }
         : null,
-    importer: e.ANTHROPIC_API_KEY ? { apiKey: e.ANTHROPIC_API_KEY, model: e.IMPORT_MODEL ?? 'claude-opus-5-5' } : null,
+    importer: e.IMPORT_CODEX_SECRET ? { apiKey: e.IMPORT_CODEX_SECRET, model: e.IMPORT_MODEL ?? 'gpt-6.2-sol' } : null,
   };
 }
 
