@@ -154,8 +154,8 @@ export class ProblemStore {
       starterCode: b.code,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
-      // 비공개 문제에만 붙인다(공용 문제의 카탈로그 내용·version이 바뀌지 않게)
-      ...(row.owner_id ? { owned: true as const, source: parse<ProblemSource>(row.source) ?? { platform: 'other' as const, url: null, ref: '' } } : {}),
+      ...(row.owner_id ? { owned: true as const } : {}),
+      ...(row.source || row.owner_id ? { source: parse<ProblemSource>(row.source) ?? { platform: 'other' as const, url: null, ref: '' } } : {}),
     };
   }
 
@@ -175,8 +175,8 @@ export class ProblemStore {
     return (await this.sql.value<number>('SELECT COUNT(*) FROM problems WHERE owner_id = ?', userId)) ?? 0;
   }
 
-  /** 가져온 문제를 그 사용자만 보는 비공개 문제로 저장한다. 히든 케이스는 없다(예제만). */
-  async createOwned(draft: ImportDraft, userId: string, now = new Date()): Promise<Problem> {
+  /** 새 ID로 문제 본문만 저장한다. 개인 풀이 상태는 복사하지 않는다. */
+  async createImported(draft: Omit<ImportDraft, 'notes'>, userId: string, visibility: 'private' | 'public', now = new Date()): Promise<Problem> {
     const id = crypto.randomUUID();
     const ts = now.toISOString();
     const body: Body = {
@@ -188,7 +188,7 @@ export class ProblemStore {
       hiddenTestset: null,
     };
     await this.sql.batch([
-      stmt('INSERT INTO problems (id, title, folder_id, mode, language, body, created_at, updated_at, owner_id, source) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)', id, draft.title, draft.mode, draft.language, JSON.stringify(body), ts, ts, userId, JSON.stringify(draft.source)),
+      stmt('INSERT INTO problems (id, title, folder_id, mode, language, body, created_at, updated_at, owner_id, source) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)', id, draft.title, draft.mode, draft.language, JSON.stringify(body), ts, ts, visibility === 'private' ? userId : null, JSON.stringify(draft.source)),
       this.upsertState(id, userId, { language: draft.language }, now),
     ]);
     return (await this.get(id, userId))!;
