@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createImporter, detectSource, fetchSourceText, htmlToText, ImportError, toDraft, type Extracted } from '../src/importer.ts';
+import { codexExtractor, createImporter, detectSource, fetchSourceText, htmlToText, ImportError, toDraft, type Extracted } from '../src/importer.ts';
 
 // 문제 가져오기(#242)의 링크 판별·본문 추출·모델 출력 검사. 외부 페이지는 직접 만든 작은 HTML로 흉내 낸다(원문을 저장소에 두지 않는다).
 
@@ -171,5 +171,31 @@ describe('createImporter', () => {
     const importer = createImporter(async () => extracted());
     const e = await reject(importer.parse({ url: 'https://example.com/p/1' }));
     expect(e).toMatchObject({ status: 400, code: 'unsupported_url' });
+  });
+});
+
+describe('Codex 문제 가져오기', () => {
+  const cfg = { apiKey: 'test-only', model: 'gpt-6.2-sol' };
+  it('전용 인증값은 헤더에만 넣고 기존 프록시의 JSON 응답을 검사한다', async () => {
+    const extract = codexExtractor(cfg, async (url, init) => {
+      expect(url).toBe('https://ocp-codex.simplyimg.com/ask');
+      expect(init.redirect).toBe('error');
+      expect(new Headers(init.headers).get('authorization')).toBe('Bearer test-only');
+      const body = JSON.parse(String(init.body));
+      expect(body.model).toBe(cfg.model);
+      expect(body.prompt).toContain('원문 끝');
+      expect(body.prompt.length).toBeLessThan(52_000);
+      expect(body.prompt).not.toContain(cfg.apiKey);
+      return Response.json({ answer: JSON.stringify(extracted()) });
+    });
+    expect(await extract('가'.repeat(39_995) + '원문 끝', source)).toEqual(extracted());
+  });
+  it.each([429, 503])('대기열이 가득 찬 경우 재시도를 안내한다 (%i)', async (status) => {
+    const extract = codexExtractor(cfg, async () => new Response(null, { status }));
+    expect(await reject(extract('문제', source))).toMatchObject({ status: 503, code: 'import_busy' });
+  });
+  it.each(['{}', 'invalid', '{"isProblem":true}'])('형식이 잘못된 응답으로 초안을 만들지 않는다 (%s)', async (answer) => {
+    const extract = codexExtractor(cfg, async () => Response.json({ answer }));
+    expect(await reject(extract('문제', source))).toMatchObject({ status: 502, code: 'import_failed' });
   });
 });

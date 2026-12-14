@@ -126,7 +126,7 @@ export function ImportPage({ onOpen }: Readonly<{ onOpen: (id: string) => void }
           </button>
           {parse.isPending && <span className="text-ui text-dim">30초쯤 걸릴 수 있어요.</span>}
         </div>
-        <p className="text-caption text-dim">가져온 문제는 다른 사람에게 보이지 않고, 원문 링크를 출처로 남겨요. 히든 채점 케이스는 가져올 수 없어 예제로만 채점해요. 문제 본문은 해석을 위해 Anthropic(Claude API)에 보내요. 개인정보는 넣지 마세요.</p>
+        <p className="text-caption text-dim">가져온 문제는 다른 사람에게 보이지 않고, 원문 링크를 출처로 남겨요. 히든 채점 케이스는 가져올 수 없어 예제로만 채점해요. 문제 본문은 해석을 위해 OpenAI Codex로 보내요. 개인정보는 넣지 마세요.</p>
       </form>
     </Page>
   );

@@ -96,7 +96,7 @@ import { sqliteSql, type Sql } from './sql.ts';
 import type { ObjectStore } from '@solveline/judge/r2';
 import { confirmMail, DailyStore, escapeHtml, kstDate, normalizeEmail, problemMail, runDailyTick, sendFirstProblem, verifyWebhook } from './daily.ts';
 import { MailSendError, ResendSender, type MailSender } from './mail-sender.ts';
-import { claudeExtractor, createImporter, ImportError, type ProblemImporter } from './importer.ts';
+import { codexExtractor, createImporter, ImportError, type ProblemImporter } from './importer.ts';
 import { log } from './redact.ts';
 import { decodeJson, encodeJson, randomInt, sha256Hex } from './crypto.ts';
 
@@ -119,7 +119,7 @@ export type AppDeps = {
   google?: GoogleClient | null;
   /** 테스트에서 Resend 대신 끼워 넣는다. 없으면 config.daily로 만든다 */
   mailSender?: MailSender | null;
-  /** 테스트에서 Claude API 대신 끼워 넣는다. 없으면 config.importer로 만든다(없으면 가져오기가 꺼진다) */
+  /** 테스트에서 Codex 프록시 대신 끼워 넣는다. 없으면 config.importer로 만든다(없으면 가져오기가 꺼진다) */
   importer?: ProblemImporter | null;
   now?: () => number;
 };
@@ -217,7 +217,7 @@ export function createApp(deps: AppDeps) {
   const daily = new DailyStore(sql);
   const dailyConfig = config.daily;
   const mailSender = deps.mailSender === undefined ? (dailyConfig ? new ResendSender(dailyConfig.resendApiKey) : null) : deps.mailSender;
-  const importer = deps.importer === undefined ? (config.importer ? createImporter(claudeExtractor(config.importer)) : null) : deps.importer;
+  const importer = deps.importer === undefined ? (config.importer ? createImporter(codexExtractor(config.importer)) : null) : deps.importer;
   // 문제 가져오기(해석 비용): 사용자별 시간당 10회, 하루 30회
   const importLimit = limiter('import', 10, 3_600_000);
   const importDayLimit = limiter('import-day', 30, 86_400_000);
