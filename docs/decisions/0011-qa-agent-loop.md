@@ -116,3 +116,36 @@ qa-agent.yml
 | pahidc에 GitHub 토큰을 두고 에이전트가 직접 PR | 0010 원칙(서버에 토큰 없음) 위반. 패치만 돌려주고 PR은 Actions가 연다 |
 | 실패를 보면 자동으로 에이전트 시작(레이블 없이) | 오탐(예: #189 처음 실행의 "제목 16px")에도 사용량과 PR이 생긴다. 사람이 고르는 레이블을 관문으로 둔다 |
 | 모든 에이전트 PR을 자동 머지 | main 머지 = 운영 배포. 제품 코드를 바꾸는 수정 PR은 사람이 머지한다. 제품 동작을 바꾸지 않는 테스트 종류만 자동 머지한다 |
+
+## Solveline Agent로 테스트 패치 작성
+
+`fix`는 시작할 때 로컬 Docker 이미지 `solveline-qa-agent:9a16c1c`가 있으면
+Solveline Agent를 선택한다. 없으면 기존 Codex를 쓴다. 최초 작성과 검증 후
+한 번의 재수정은 같은 엔진으로 실행하며 선택 결과는 `meta.json`의 `engine`에 남긴다.
+실행 중 오류가 발생하면 중단한다. 강제 명령의 환경 변수 `LLM_QA_ENGINE`으로
+`auto`(기본), `codex`, `solveline-agent`를 지정할 수 있다. Playwright MCP가
+필요한 브라우저 QA(`run`)는 계속 Codex를 사용한다.
+
+### 이미지 준비와 확인
+
+QA 호스트와 같은 아키텍처에서 Solveline 저장소 루트 기준으로 실행한다.
+소스는 이 저장소의 `agent/`에 있다. Cargo 의존성이 준비된
+`solveline-agent-test` 이미지가 필요하다. 해당 이미지가 있으면 첫 번째 docker build를 생략한다.
+
+```sh
+src=./agent
+docker build -f "$src/docker/test.Dockerfile" -t solveline-agent-test "$src"
+docker build -f scripts/llm-qa/agent.Dockerfile -t solveline-qa-agent:9a16c1c "$src"
+bash scripts/llm-qa/test-agent.sh
+```
+
+Node 24와 pnpm 10.18.3을 이미 포함한 로컬 이미지는 두 번째 빌드에
+`--build-arg NODE_IMAGE=이미지명`으로 지정한다. 테스트는 pnpm 오프라인 캐시와
+HEAD의 깨끗한 사본을 사용한다. 외부 네트워크를 막고 가짜 인증으로 최초 작성과
+재수정, e2e 타입 검사, 스키마 전달과 보고서 저장을 확인한다.
+
+배포의 `install.sh`는 실행 스크립트를 설치한다. 이미지는 별도로 QA 호스트에
+미리 준비해야 한다. 로그인 정보는 표준 입력에서 일회용 파이프로 전달한다.
+로그인 폴더와 Docker 소켓은 마운트하지 않는다. 루트와 소스는 읽기 전용이고
+저장소에서 `e2e/tests/`만 쓸 수 있다. 셸의 네트워크는 seccomp로 제한하며
+에이전트 본체는 제공자에 접속한다. 로그인 만료 시 호스트에서 갱신해야 한다.
