@@ -388,7 +388,12 @@ CREATE INDEX daily_deliveries_status ON daily_deliveries(pick_date, status);`;
 const folderWriteMigration = `ALTER TABLE users ADD COLUMN folders_initialized INTEGER NOT NULL DEFAULT 1;
 DROP INDEX IF EXISTS submissions_queue;`;
 
-const afterD1Baseline: Migration[] = [dailyMigration, dailyBankMigration, folderWriteMigration];
+/** 사용자가 가져온 비공개 문제(#242, migrations/0005_owned_problems.sql). owner_id가 있으면 그 사용자만 보고, 탈퇴하면 함께 지운다 */
+const ownedProblemsMigration = `ALTER TABLE problems ADD COLUMN owner_id TEXT REFERENCES users(id) ON DELETE CASCADE;
+ALTER TABLE problems ADD COLUMN source TEXT;
+CREATE INDEX problems_owner ON problems(owner_id);`;
+
+const afterD1Baseline: Migration[] = [dailyMigration, dailyBankMigration, folderWriteMigration, ownedProblemsMigration];
 
 /** 마이그레이션 하나를 적용하고 _migrations에 기록한다 */
 function applyMigration(db: Db, m: Migration, i: number) {

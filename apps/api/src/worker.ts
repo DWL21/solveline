@@ -62,6 +62,7 @@ export function createWorkerApi(env: WorkerEnv, opts: { judgeFetch?: Fetch } = {
   registerSecret(config.judgeSecret);
   registerSecret(config.daily?.resendApiKey);
   registerSecret(config.daily?.webhookSecret ?? undefined);
+  registerSecret(config.importer?.apiKey);
   const sql = d1Sql(env.DB);
   return createApp({
     config,

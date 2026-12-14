@@ -24,6 +24,8 @@ export const PublicConfig = z.object({
   // 프론트가 먼저 배포되는 동안 이전 API의 응답도 읽는다. 실제 가입 허용은 서버가 결정한다.
   signupEnabled: z.boolean().default(true),
   contactEmail: z.string().nullable(),
+  /** 문제 가져오기(해석용 API 키가 있을 때만 켜진다) */
+  importEnabled: z.boolean().default(false),
   termsVersion: z.string(),
   privacyVersion: z.string(),
 });
@@ -172,10 +174,25 @@ export type ProblemPatch = z.infer<typeof ProblemPatch>;
 export const TestsetRef = z.object({ hash: z.string(), count: z.number().int().min(0) });
 export type TestsetRef = z.infer<typeof TestsetRef>;
 
+/** 가져온 문제의 출처. 원문 저작권 표시와 원문 링크로 쓴다. */
+export const IMPORT_PLATFORMS = ['boj', 'programmers', 'leetcode', 'codeforces', 'other'] as const;
+export const ImportPlatform = z.enum(IMPORT_PLATFORMS);
+export type ImportPlatform = z.infer<typeof ImportPlatform>;
+export const IMPORT_PLATFORM_LABELS: Record<ImportPlatform, string> = { boj: '백준', programmers: '프로그래머스', leetcode: 'LeetCode', codeforces: 'Codeforces', other: '외부' };
+export const ProblemSource = z.object({
+  platform: ImportPlatform,
+  /** 원문 주소(붙여 넣기로 가져왔고 주소를 모르면 null) */
+  url: z.url({ protocol: /^https?$/ }).max(500).nullable(),
+  /** 원문의 문제 번호·이름(예: "1000", "two-sum"). 모르면 빈 문자열 */
+  ref: z.string().trim().max(100),
+});
+export type ProblemSource = z.infer<typeof ProblemSource>;
+
 /**
  * cases에는 보이는 케이스만 온다. 히든 케이스는 /api/problems/:id/hidden 으로 따로 읽고 쓴다.
  * (호환: ProblemInput.cases에 hidden 케이스를 넣어 보내면 히든 테스트셋을 그것으로 바꾼다.)
  * lastSubmission은 서버가 채점 결과로 갱신한다(입력값은 무시).
+ * owned·source는 사용자가 가져온 비공개 문제에만 있다(주인에게만 보이고 카탈로그에 올리지 않는다). 공용 문제에는 두 필드가 없다.
  */
 export const Problem = ProblemInput.extend({
   id: z.string(),
@@ -184,11 +201,13 @@ export const Problem = ProblemInput.extend({
   timer: ProblemTimer,
   createdAt: z.string(),
   updatedAt: z.string(),
+  owned: z.literal(true).optional(),
+  source: ProblemSource.optional(),
 });
 export type Problem = z.infer<typeof Problem>;
 
 export const Bookmark = z.object({ bookmarked: z.boolean() });
-export const ProblemSummary = Problem.pick({ id: true, title: true, folderId: true, mode: true, language: true, lastSubmission: true, timer: true, updatedAt: true }).extend({ bookmarked: z.boolean() });
+export const ProblemSummary = Problem.pick({ id: true, title: true, folderId: true, mode: true, language: true, lastSubmission: true, timer: true, updatedAt: true, owned: true }).extend({ bookmarked: z.boolean() });
 export type ProblemSummary = z.infer<typeof ProblemSummary>;
 
 // ─── 카탈로그(공용 문제 데이터): Worker가 R2·엣지 캐시에서 읽는다 ───
@@ -246,10 +265,17 @@ export function mergeProblem(p: CatalogProblem, mine: MyProblemState | null): Pr
   };
 }
 
-/** 목록용 합치기. mine이 null이면 비회원, 회원이면 상태가 없는 문제도 개인 폴더 없음으로 둔다. */
-export function mergeSummaries(index: CatalogProblemSummary[], mine: MyProblemSummary[] | null): ProblemSummary[] {
+/** 내가 가져온 비공개 문제 목록(주인에게만 온다). 카탈로그 목록과 같은 모양이고 version은 없다. */
+export const OwnedProblemSummary = CatalogProblemSummary.omit({ version: true });
+export type OwnedProblemSummary = z.infer<typeof OwnedProblemSummary>;
+
+/**
+ * 목록용 합치기. mine이 null이면 비회원, 회원이면 상태가 없는 문제도 개인 폴더 없음으로 둔다.
+ * owned는 내가 가져온 비공개 문제(owned: true로 표시해 목록 뒤에 붙인다).
+ */
+export function mergeSummaries(index: CatalogProblemSummary[], mine: MyProblemSummary[] | null, owned: OwnedProblemSummary[] = []): ProblemSummary[] {
   const byId = new Map((mine ?? []).map((m) => [m.id, m]));
-  return index.map(({ version: _version, ...p }) => {
+  const merge = (p: OwnedProblemSummary) => {
     const m = byId.get(p.id);
     return {
       ...p,
@@ -259,8 +285,40 @@ export function mergeSummaries(index: CatalogProblemSummary[], mine: MyProblemSu
       timer: m?.timer ?? EMPTY_TIMER,
       bookmarked: m?.bookmarked ?? false,
     };
-  });
+  };
+  return [...index.map(({ version: _version, ...p }) => merge(p)), ...owned.map((p) => ({ ...merge(p), owned: true as const }))];
 }
+
+// ─── 문제 가져오기: 외부 문제를 그 사용자만 보는 비공개 문제로 ───
+
+/** 링크 또는 붙여 넣은 본문 중 하나. 둘 다 오면 본문을 쓰고 링크는 출처로만 남긴다. */
+export const ImportRequest = z
+  .object({
+    url: z.url({ protocol: /^https?$/ }).max(500).optional(),
+    text: z.string().trim().max(60_000).optional(),
+  })
+  .refine((r) => !!r.url || !!r.text, { message: '링크나 문제 본문이 필요해요' });
+export type ImportRequest = z.infer<typeof ImportRequest>;
+
+/** 해석한 결과(아직 저장하지 않음). 사용자가 미리 보고 고친 뒤 그대로 저장 요청에 보낸다. */
+export const ImportDraft = z.object({
+  title: ProblemInput.shape.title,
+  description: z.string().max(MAX_TEXT),
+  mode: ProblemMode,
+  params: ProblemInput.shape.params,
+  timeLimitMs: z.number().int().min(100).max(10_000),
+  /** 예제만(hidden=false). 히든 채점 케이스는 가져오지 않는다 */
+  cases: z.array(TestCase).max(30),
+  starterCode: CodeSet,
+  language: Language,
+  source: ProblemSource,
+  /** 해석하면서 확인이 필요하다고 본 점(예: "연결 리스트를 배열로 바꿨어요") */
+  notes: z.array(z.string().max(300)).max(10).default([]),
+});
+export type ImportDraft = z.infer<typeof ImportDraft>;
+
+/** 사용자 한 명이 가져올 수 있는 비공개 문제 수 */
+export const MAX_OWNED_PROBLEMS = 300;
 
 // ─── 실행 ───
 

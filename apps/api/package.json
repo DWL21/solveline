@@ -14,6 +14,7 @@
     "d1:export": "node --import tsx scripts/d1-export.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.20.0",
     "@hono/node-server": "^2.1.5",
     "@solveline/judge": "workspace:*",
     "@solveline/shared": "workspace:*",
