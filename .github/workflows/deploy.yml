@@ -83,12 +83,14 @@ jobs:
           RESEND_WEBHOOK_SECRET: ${{ secrets.RESEND_WEBHOOK_SECRET }}
           DAILY_FROM: ${{ vars.DAILY_FROM }}
           DAILY_MAX_SUBSCRIBERS: ${{ vars.DAILY_MAX_SUBSCRIBERS }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          IMPORT_MODEL: ${{ vars.IMPORT_MODEL }}
         working-directory: apps/web
         run: |
           umask 077
           f="$RUNNER_TEMP/pages-secrets.json"
           python3 -c 'import json, os
-          keys = "SESSION_TTL_DAYS ACCESS_PASSWORD SESSION_SECRET GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET OWNER_EMAIL CONTACT_EMAIL JUDGE_SECRET R2_PROXY_SECRET RESEND_API_KEY RESEND_WEBHOOK_SECRET DAILY_FROM DAILY_MAX_SUBSCRIBERS".split()
+          keys = "SESSION_TTL_DAYS ACCESS_PASSWORD SESSION_SECRET GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET OWNER_EMAIL CONTACT_EMAIL JUDGE_SECRET R2_PROXY_SECRET RESEND_API_KEY RESEND_WEBHOOK_SECRET DAILY_FROM DAILY_MAX_SUBSCRIBERS ANTHROPIC_API_KEY IMPORT_MODEL".split()
           print(json.dumps({k: os.environ[k] for k in keys if os.environ.get(k)}))' > "$f"
           npx --yes wrangler@4.151.0 pages secret bulk "$f" --project-name solveline >/dev/null
           rm -f "$f"
