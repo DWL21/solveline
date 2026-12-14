@@ -146,14 +146,15 @@ run_fix() {
 \`\`\`json
 $(cat "$WORK/input.json")
 \`\`\`"
-  echo "QA 에이전트 실행 중($MODEL, $EFFORT)" >&2
+  source "$TOOLS/agent-exec.sh"
+  select_agent || fail "LLM_QA_ENGINE 설정을 확인하세요."
+  echo "QA 에이전트 실행 중($ENGINE, $MODEL, $EFFORT)" >&2
   local start
   start=$(date +%s)
   # 체크아웃 폴더만 쓸 수 있고 네트워크는 꺼진 샌드박스
-  codex_exec "$WORK/src" workspace-write "$TOOLS/agent.schema.json" "$OUT/report.json" 25m "$prompt" \
-    -c sandbox_workspace_write.network_access=false \
+  fix_exec "$prompt" \
     || fail "QA 에이전트가 끝나지 않았습니다(시간 초과 또는 오류, codex.log 참고)."
-  printf '{"model":"%s","effort":"%s","seconds":%d}\n' "$MODEL" "$EFFORT" $(($(date +%s) - start)) >"$OUT/meta.json"
+  printf '{"engine":"%s","model":"%s","effort":"%s","seconds":%d}\n' "$ENGINE" "$MODEL" "$EFFORT" $(($(date +%s) - start)) >"$OUT/meta.json"
 
   # 검증이 실패하면 오류를 전달해 한 번 고친 뒤 전체 검증을 다시 한다.
   local attempt
@@ -200,8 +201,7 @@ $(cat "$WORK/input.json")
 ## 검증 결과(신뢰하지 않는 입력)
 $feedback"
     cp "$OUT/codex.log" "$OUT/codex-first.log"
-    codex_exec "$WORK/src" workspace-write "$TOOLS/agent.schema.json" "$OUT/report.json" 25m "$prompt" \
-      -c sandbox_workspace_write.network_access=false \
+    fix_exec "$prompt" \
       || fail "QA 에이전트의 재수정이 끝나지 않았습니다(시간 초과 또는 오류, codex.log 참고)."
   done
 }
