@@ -44,7 +44,7 @@ function fakeJudge(jobs: JudgeJob[]): Judge {
 }
 
 function setup(opts: { importer?: ProblemImporter | null } = {}) {
-  const config = loadConfig({ SESSION_SECRET: 'x'.repeat(40), JUDGE_SECRET: 'j'.repeat(40), DATA_DIR: ':memory:', TEST_AUTH_TOKEN: TOKEN });
+  const config = loadConfig({ OWNER_EMAIL: 'owner@example.com', SESSION_SECRET: 'x'.repeat(40), JUDGE_SECRET: 'j'.repeat(40), DATA_DIR: ':memory:', TEST_AUTH_TOKEN: TOKEN });
   const db = openDb(':memory:');
   const store = new MemoryObjectStore();
   const requests: ImportRequest[] = [];
@@ -205,5 +205,52 @@ describe('문제 가져오기', () => {
     const p = await importOne(s, a);
     s.db.prepare('DELETE FROM users WHERE email = ?').run('a@example.com');
     expect(s.db.prepare('SELECT COUNT(*) FROM problems WHERE id = ?').pluck().get(p.id)).toBe(0);
+  });
+});
+
+describe('가져온 문제 전체 등록', () => {
+  const path = '/api/problems/import';
+
+  it('운영자만 미리 본 초안을 새 공용 문제로 게시한다', async () => {
+    const s = setup();
+    const user = await s.login('user@example.com');
+    const editor = await s.login('editor@example.com', true);
+    const admin = await s.login('owner@example.com', true);
+    expect((await s.call(null, 'POST', path, { draft })).status).toBe(401);
+    for (const who of [user, editor]) expect((await s.call(who, 'POST', path, { draft })).status).toBe(403);
+    expect((await s.call({ ...admin, email: user.email }, 'POST', path, { draft })).status).toBe(409);
+    expect((await s.call(admin, 'POST', path, { draft, ownedId: 'invalid' })).status).toBe(400);
+    const res = await s.call(admin, 'POST', path, { draft });
+    expect(res.status).toBe(200);
+    const p = await s.json<{ id: string }>(res);
+    expect(p).not.toHaveProperty('owned');
+    expect(await s.json(s.call(null, 'GET', `/api/catalog/problems/${p.id}`))).toMatchObject({ source: draft.source, starterCode: draft.starterCode });
+    expect(s.published()).toContain(p.id);
+    expect(await s.json(s.call(admin, 'GET', '/api/me/imports'))).toEqual([]);
+    expect((await s.call(admin, 'POST', path, { ownedId: p.id })).status).toBe(404);
+  });
+
+  it('운영자도 타인의 비공개 문제를 볼 수 없고 본인 문제의 공용 사본에 개인 풀이가 섞이지 않는다', async () => {
+    const s = setup();
+    const user = await s.login('user@example.com');
+    const admin = await s.login('owner@example.com', true);
+    const other = await importOne(s, user);
+    expect((await s.call(admin, 'GET', `/api/problems/${other.id}`)).status).toBe(404);
+    expect((await s.call(admin, 'POST', path, { ownedId: other.id })).status).toBe(404);
+    const mine = await importOne(s, admin);
+    expect((await s.call(admin, 'PATCH', `/api/problems/${mine.id}`, {
+      title: '고친 제목', memo: '개인 메모', code: { java: '', python: 'private solution' }, myCases: draft.cases,
+    })).status).toBe(200);
+    const res = await s.call(admin, 'POST', path, { ownedId: mine.id });
+    expect(res.status).toBe(200);
+    const copy = await s.json<{ id: string }>(res);
+    expect(copy.id).not.toBe(mine.id);
+    expect(await s.json(s.call(user, 'GET', `/api/problems/${copy.id}`))).toMatchObject({
+      title: '고친 제목', source: draft.source, code: draft.starterCode, memo: '', myCases: [], lastSubmission: null,
+    });
+    expect((await s.call(user, 'GET', `/api/problems/${mine.id}`)).status).toBe(404);
+    expect(await s.json(s.call(admin, 'GET', `/api/problems/${mine.id}`))).toMatchObject({ owned: true, memo: '개인 메모' });
+    expect(s.published()).toContain(copy.id);
+    for (const privateData of [other.id, mine.id, '개인 메모', 'private solution']) expect(s.published()).not.toContain(privateData);
   });
 });

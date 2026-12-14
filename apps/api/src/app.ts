@@ -79,6 +79,7 @@ import {
   isTemporaryEmail,
   ImportDraft,
   ImportRequest,
+  PublishImport,
   MAX_OWNED_PROBLEMS,
   OwnedProblemSummary,
 } from '@solveline/shared';
@@ -248,8 +249,9 @@ export function createApp(deps: AppDeps) {
     try {
       // 바뀐 문제만 게시한다(전체를 다시 만들면 Worker CPU 한도를 넘는다)
       const m = /^\/api\/(?:admin\/)?problems\/([^/]+)/.exec(c.req.path);
-      const ids = m ? [decodeURIComponent(m[1]!)] : [];
-      if (c.req.method === 'POST' && c.req.path === '/api/problems') ids.push(((await c.res.clone().json()) as { data: { id: string } }).data.id);
+      const creating = c.req.method === 'POST' && (c.req.path === '/api/problems' || c.req.path === '/api/problems/import');
+      const ids = m && !creating ? [decodeURIComponent(m[1]!)] : [];
+      if (creating) ids.push(((await c.res.clone().json()) as { data: { id: string } }).data.id);
       // 문제를 지우면 그 문제가 컬렉션에서도 빠진다
       const collectionsChanged = c.req.path.includes('/collections') || (c.req.method === 'DELETE' && !!m);
       await catalog.publish({ problemIds: ids, collections: collectionsChanged });
@@ -936,7 +938,7 @@ export function createApp(deps: AppDeps) {
     if (blocked) return blocked;
     const draft = await readJson(c, ImportDraft);
     if (!draft) return fail(c, 400, 'invalid_request', '문제 형식이 올바르지 않아요.');
-    return ok(c, Problem, await problems.createOwned(draft, c.get('userId'), new Date(now())));
+    return ok(c, Problem, await problems.createImported(draft, c.get('userId'), 'private', new Date(now())));
   });
 
   // ─── 문제(공용) + 내 풀이 상태 (예전 웹 호환: 합친 결과를 한 번에) ───
@@ -950,6 +952,19 @@ export function createApp(deps: AppDeps) {
     if (!body) return fail(c, 400, 'invalid_request', '북마크 상태가 올바르지 않습니다.');
     if (!await problems.setBookmark(c.req.param('id'), c.get('userId'), body.bookmarked)) return fail(c, 404, 'not_found', '없는 문제입니다.');
     return ok(c, Bookmark, body);
+  });
+
+  // 새 공용 문제를 만든다. 개인 원본의 소유권이나 풀이 기록은 바꾸지 않는다.
+  app.post('/api/problems/import', editorOnly, async (c) => {
+    const user = await users.byId(c.get('userId'));
+    if (!user || !isOwner(user.email)) return fail(c, 403, 'owner_required', '운영자만 전체 문제로 등록할 수 있어요.');
+    if (c.req.header('x-draft-owner') !== user.email) return fail(c, 409, 'draft_owner_mismatch', '계정이 변경됐어요. 다시 로그인해 주세요.');
+    const input = await readJson(c, PublishImport);
+    if (!input) return fail(c, 400, 'invalid_request', '등록할 문제를 확인해 주세요.');
+    if ('draft' in input) return ok(c, Problem, await problems.createImported(input.draft, user.id, 'public', new Date(now())));
+    const original = await problems.catalogProblem(input.ownedId, user.id);
+    if (!original?.owned || !original.source) return fail(c, 404, 'not_found', '없는 문제입니다.');
+    return ok(c, Problem, await problems.createImported({ ...original, source: original.source }, user.id, 'public', new Date(now())));
   });
 
   app.post('/api/problems', editorOnly, async (c) => {

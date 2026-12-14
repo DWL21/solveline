@@ -192,7 +192,7 @@ export type ProblemSource = z.infer<typeof ProblemSource>;
  * cases에는 보이는 케이스만 온다. 히든 케이스는 /api/problems/:id/hidden 으로 따로 읽고 쓴다.
  * (호환: ProblemInput.cases에 hidden 케이스를 넣어 보내면 히든 테스트셋을 그것으로 바꾼다.)
  * lastSubmission은 서버가 채점 결과로 갱신한다(입력값은 무시).
- * owned·source는 사용자가 가져온 비공개 문제에만 있다(주인에게만 보이고 카탈로그에 올리지 않는다). 공용 문제에는 두 필드가 없다.
+ * owned는 비공개 원본에만 있다. 운영자가 등록한 공용 사본도 source를 유지한다.
  */
 export const Problem = ProblemInput.extend({
   id: z.string(),
@@ -316,6 +316,13 @@ export const ImportDraft = z.object({
   notes: z.array(z.string().max(300)).max(10).default([]),
 });
 export type ImportDraft = z.infer<typeof ImportDraft>;
+
+/** 운영자는 미리 본 초안 또는 본인 소유의 비공개 문제를 새 공용 문제로 등록한다. */
+export const PublishImport = z.union([
+  z.strictObject({ draft: ImportDraft }),
+  z.strictObject({ ownedId: z.string().min(1).max(128) }),
+]);
+export type PublishImport = z.infer<typeof PublishImport>;
 
 /** 사용자 한 명이 가져올 수 있는 비공개 문제 수 */
 export const MAX_OWNED_PROBLEMS = 300;

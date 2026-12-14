@@ -30,7 +30,8 @@ export function ImportPage({ onOpen }: Readonly<{ onOpen: (id: string) => void }
     },
   });
   const save = useMutation({
-    mutationFn: (d: ImportDraft) => api.saveImport(d),
+    mutationFn: ({ draft, publish }: { draft: ImportDraft; publish: boolean }) =>
+      publish ? api.publishImport({ draft }, me!.email) : api.saveImport(draft),
     onSuccess: (p) => {
       qc.setQueryData(qk.problem(p.id), p);
       void qc.invalidateQueries({ queryKey: qk.problems });
@@ -60,7 +61,8 @@ export function ImportPage({ onOpen }: Readonly<{ onOpen: (id: string) => void }
           onTitle={(title) => setDraft({ ...draft, title })}
           saving={save.isPending}
           error={save.isError ? errMsg(save.error) : null}
-          onSave={() => save.mutate({ ...draft, title: draft.title.trim() || '가져온 문제' })}
+          canPublish={me.owner && me.editor}
+          onSave={(publish) => save.mutate({ draft: { ...draft, title: draft.title.trim() }, publish })}
           onBack={() => {
             save.reset();
             setDraft(null);
@@ -73,7 +75,7 @@ export function ImportPage({ onOpen }: Readonly<{ onOpen: (id: string) => void }
   return (
     <Page>
       <p className="mt-2 max-w-2xl text-body text-dim">
-        백준·프로그래머스·LeetCode·Codeforces 문제 링크를 넣거나, 문제 본문을 그대로 붙여 넣으세요. 제목·설명·예제·시작 코드로 바꿔 <strong className="font-semibold text-text">나만 볼 수 있는 문제</strong>로 가져와요.
+        백준·프로그래머스·LeetCode·Codeforces 문제 링크를 넣거나, 문제 본문을 그대로 붙여 넣으세요. 제목·설명·예제·시작 코드로 바꿔 <strong className="font-semibold text-text">나만 볼 수 있는 문제</strong>로 가져와요.{me.owner && me.editor && ' 미리보기에서 전체 문제로 등록할 수도 있어요.'}
       </p>
       <form
         className="mt-6 flex max-w-2xl flex-col gap-4"
@@ -126,7 +128,7 @@ export function ImportPage({ onOpen }: Readonly<{ onOpen: (id: string) => void }
           </button>
           {parse.isPending && <span className="text-ui text-dim">30초쯤 걸릴 수 있어요.</span>}
         </div>
-        <p className="text-caption text-dim">가져온 문제는 다른 사람에게 보이지 않고, 원문 링크를 출처로 남겨요. 히든 채점 케이스는 가져올 수 없어 예제로만 채점해요. 문제 본문은 해석을 위해 OpenAI Codex로 보내요. 개인정보는 넣지 마세요.</p>
+        <p className="text-caption text-dim">원문 링크를 출처로 남겨요. 히든 채점 케이스는 가져올 수 없어 예제로만 채점해요. 문제 본문은 해석을 위해 OpenAI Codex로 보내요. 개인정보는 넣지 마세요.</p>
       </form>
     </Page>
   );
@@ -152,12 +154,13 @@ const caseText = (c: TestCase, mode: ImportDraft['mode'], params: string[]) =>
 /** 해석 결과 미리 보기: 제목만 여기서 고치고, 나머지는 문제 화면의 편집 모드에서 고친다 */
 function DraftPreview({
   draft,
+  canPublish,
   onTitle,
   saving,
   error,
   onSave,
   onBack,
-}: Readonly<{ draft: ImportDraft; onTitle: (t: string) => void; saving: boolean; error: string | null; onSave: () => void; onBack: () => void }>) {
+}: Readonly<{ draft: ImportDraft; onTitle: (t: string) => void; saving: boolean; error: string | null; canPublish: boolean; onSave: (publish: boolean) => void; onBack: () => void }>) {
   const { source } = draft;
   const label = `${IMPORT_PLATFORM_LABELS[source.platform]}${source.ref ? ` ${source.ref}` : ''}`;
   return (
@@ -217,9 +220,21 @@ function DraftPreview({
         </p>
       )}
       <div className="flex flex-wrap items-center gap-3">
-        <button type="button" className="btn-primary h-11 min-w-32" disabled={saving || !draft.title.trim()} onClick={onSave}>
-          {saving ? <Spinner /> : <Icon name="check" size={14} />} 가져와서 풀기
+        <button type="button" className="btn-primary h-11 min-w-32" disabled={saving || !draft.title.trim()} onClick={() => onSave(false)}>
+          {saving ? <Spinner /> : <Icon name="check" size={14} />} {canPublish ? '나만 보기로 저장' : '가져와서 풀기'}
         </button>
+        {canPublish && (
+          <button
+            type="button"
+            className="btn-ghost h-11"
+            disabled={saving || !draft.title.trim()}
+            onClick={() => {
+              if (confirm(`“${draft.title.trim()}”을 전체 문제로 등록할까요? 비회원도 설명, 예제, 시작 코드와 출처를 볼 수 있어요.`)) onSave(true);
+            }}
+          >
+            전체 문제로 등록
+          </button>
+        )}
         <button type="button" className="btn-ghost h-11" disabled={saving} onClick={onBack}>
           다시 입력
         </button>

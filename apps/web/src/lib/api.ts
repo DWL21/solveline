@@ -45,6 +45,7 @@ import {
   ImportDraft,
   OwnedProblemSummary,
   type ImportRequest,
+  type PublishImport,
 } from '@solveline/shared';
 
 export class ApiError extends Error {
@@ -197,6 +198,8 @@ export const api = {
   deleteProblem: (id: string) => changesCatalog(request(z.object({ deleted: z.boolean() }), `/api/problems/${encodeURIComponent(id)}`, { method: 'DELETE' })),
   /** 문제 가져오기: 링크·본문을 해석한 초안(저장하지 않는다). 해석에 수십 초 걸릴 수 있다 */
   parseImport: (r: ImportRequest) => request(ImportDraft, '/api/me/imports/parse', json('POST', r)),
+  publishImport: (input: PublishImport, owner: string) =>
+    changesCatalog(request(Problem, '/api/problems/import', { ...json('POST', input), headers: { 'X-Draft-Owner': owner } })),
   /** 초안을 내 비공개 문제로 저장한다 */
   saveImport: (d: ImportDraft) => changesCatalog(request(Problem, '/api/me/imports', json('POST', d))),
   run: (r: RunRequest) => request(RunResult, '/api/run', json('POST', r)),

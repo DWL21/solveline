@@ -15,6 +15,7 @@ import { DEFAULT_LAYOUT, Splitter, useLayout } from './Splitter.tsx';
 import { Spinner, WorkspaceSkeleton } from './Loading.tsx';
 import { draftQueue, inputChanges, useDraftState } from '../lib/drafts.ts';
 import { applyPatch, type DraftQueue, type DraftState } from '../lib/draft-queue.ts';
+import { hrefOf } from '../lib/route.ts';
 import { loginHref, useMe } from '../lib/me.ts';
 import ReactMarkdown from 'react-markdown';
 import remarkBreaks from 'remark-breaks';
@@ -296,6 +297,17 @@ function Editor({ problem, onDeleted, onNext, onList }: Readonly<{ problem: Prob
     },
   });
 
+  const publish = useMutation({
+    mutationFn: async () => {
+      await flushEdits(queue, problem.id);
+      return api.publishImport({ ownedId: problem.id }, me!.email);
+    },
+    onSuccess: (copy) => {
+      qc.setQueryData(qk.problem(copy.id), copy);
+      void qc.invalidateQueries({ queryKey: qk.problems });
+      location.hash = hrefOf({ kind: 'problem', id: copy.id });
+    },
+  });
   const delMut = useMutation({
     mutationFn: () => api.deleteProblem(problem.id),
     onSuccess: () => {
@@ -364,7 +376,22 @@ function Editor({ problem, onDeleted, onNext, onList }: Readonly<{ problem: Prob
         <section className={paneClass(narrow, panes.pane === 'problem', 'flex min-h-0 flex-1 flex-col', editorWide ? 'hidden' : 'flex min-h-[260px] flex-col md:w-(--left) md:min-w-[280px] md:shrink-0')}>
           <ProblemTabs tab={tab} onTab={setTab} guest={guest} draft={draft} />
           <div className="min-h-0 flex-1 overflow-y-auto bg-panel">
-            {owned && problem.source && tab === 'desc' && !editing && <SourceNote source={problem.source} />}
+            {problem.source && tab === 'desc' && !editing && <SourceNote source={problem.source} owned={owned} />}
+            {owned && me?.owner && me.editor && tab === 'desc' && !editing && (
+              <div className="border-b border-line px-4 py-2">
+                <button
+                  type="button"
+                  className="btn-ghost h-9 text-ui"
+                  disabled={publish.isPending}
+                  onClick={() => {
+                    if (confirm(`“${draft.title}”의 사본을 전체 문제로 등록할까요? 비회원도 설명, 예제, 시작 코드와 출처를 볼 수 있어요. 원본과 개인 풀이는 비공개로 남아요.`)) publish.mutate();
+                  }}
+                >
+                  {publish.isPending ? '등록 중…' : '전체 문제로 등록'}
+                </button>
+                {publish.isError && <p role="alert" className="text-ui text-bad">{errMsg(publish.error)}</p>}
+              </div>
+            )}
             <ProblemBody tab={tab} problem={problem} draft={draft} patch={patch} guest={guest} editing={editing} />
           </div>
         </section>
@@ -676,7 +703,7 @@ function ProblemBody({ tab, problem, draft, patch, guest, editing }: Readonly<{ 
 }
 
 /** 가져온 문제의 출처: 원문 링크와 비공개 안내 */
-function SourceNote({ source }: Readonly<{ source: NonNullable<Problem['source']> }>) {
+function SourceNote({ source, owned }: Readonly<{ source: NonNullable<Problem['source']>; owned: boolean }>) {
   const label = `${IMPORT_PLATFORM_LABELS[source.platform]}${source.ref ? ` ${source.ref}` : ''}`;
   return (
     <p className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-line px-4 py-2 text-caption text-dim">
@@ -690,7 +717,7 @@ function SourceNote({ source }: Readonly<{ source: NonNullable<Problem['source']
           <span className="font-semibold">{label}</span>
         )}
       </span>
-      <span className="text-faint">· 내가 가져온 문제라 나만 볼 수 있어요. 원문의 저작권은 출처에 있어요.</span>
+      <span className="text-faint">· {owned ? '나만 볼 수 있어요.' : '전체 공개 문제예요.'} 원문의 저작권은 출처에 있어요.</span>
     </p>
   );
 }

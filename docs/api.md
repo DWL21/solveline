@@ -23,6 +23,7 @@
 | `GET` | `/api/me/problems/{id}` | 문제 하나의 내 상태(작성 코드·내 케이스·메모 등). 웹이 카탈로그 상세와 합친다 |
 | `POST` | `/api/me/imports/parse` | 문제 가져오기: 링크(`url`) 또는 본문(`text`)을 해석한 초안(`ImportDraft`). 저장하지 않는다. 시간당 10회·하루 30회, 임시 계정 불가 |
 | `POST` | `/api/me/imports` | 초안을 내가 가져온 비공개 문제로 저장(주인만 보고 카탈로그·R2·컬렉션에 올리지 않는다, 사용자당 300개) |
+| `POST` | `/api/problems/import` | 편집 권한이 있는 운영자만 사용. `X-Draft-Owner` 확인 후 `draft` 또는 본인 비공개 문제의 `ownedId`로 새 공용 문제를 만든다. 출처는 유지하고 개인 풀이 상태는 제외한다. |
 | `GET` | `/api/me/imports`, `/api/me/imports/{id}` | 내가 가져온 문제 목록 / 내용(카탈로그 대신, 주인만) |
 | `GET` `POST` | `/api/problems` | 문제 목록(카탈로그+내 상태를 합친 예전 형식) / 만들기 |
 | `GET` `PUT` `PATCH` `DELETE` | `/api/problems/{id}` | 문제 조회 / 전체 저장 / 변경분 저장 / 삭제. 가져온 문제는 주인만(내용 수정·삭제도 주인이 한다), 남에게는 404 |
