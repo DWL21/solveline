@@ -62,12 +62,20 @@ export function Splitter({
   };
 
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
+    // 왼쪽 버튼(터치·펜은 0)만 끌기로 친다. 오른쪽 클릭은 메뉴가 떠서 pointerup이 오지 않을 수 있다.
+    if (e.button !== 0) return;
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
     setDragging(true);
   };
   const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
-    if (dragging) onChange(toPct(e));
+    if (!dragging) return;
+    // 창 밖에서 놓는 등으로 pointerup을 놓쳤으면 버튼이 떨어진 것을 보고 끝낸다.
+    if (e.pointerType === 'mouse' && e.buttons === 0) {
+      setDragging(false);
+      return;
+    }
+    onChange(toPct(e));
   };
   const stop = () => setDragging(false);
 
@@ -77,7 +85,16 @@ export function Splitter({
     const prev = [document.body.style.userSelect, document.body.style.cursor];
     document.body.style.userSelect = 'none';
     document.body.style.cursor = vertical ? 'col-resize' : 'row-resize';
+    // 다른 창으로 포커스가 넘어가거나(blur) 탭이 가려지면(visibilitychange) 끌기를 끝낸다.
+    // 탭 전환은 blur 없이 visibilitychange만 오는 경우가 있다.
+    const onHidden = () => {
+      if (document.visibilityState === 'hidden') stop();
+    };
+    window.addEventListener('blur', stop);
+    document.addEventListener('visibilitychange', onHidden);
     return () => {
+      window.removeEventListener('blur', stop);
+      document.removeEventListener('visibilitychange', onHidden);
       [document.body.style.userSelect, document.body.style.cursor] = prev as [string, string];
     };
   }, [dragging, vertical]);
@@ -102,10 +119,12 @@ export function Splitter({
       onPointerMove={onPointerMove}
       onPointerUp={stop}
       onPointerCancel={stop}
+      onLostPointerCapture={stop}
       onDoubleClick={() => onChange(defaultValue)}
       onKeyDown={onKeyDown}
       className={`group relative z-10 hidden shrink-0 outline-none md:block ${vertical ? 'w-1.5 cursor-col-resize' : 'h-1.5 cursor-row-resize'} ${
-        dragging ? 'bg-accent' : 'bg-line hover:bg-accent/70 focus-visible:bg-accent'
+        // 놓은 뒤에도 커서가 경계 위에 남으므로 hover는 파란색이 아닌 진한 선으로만 표시한다.
+        dragging ? 'bg-accent' : 'bg-line hover:bg-line-strong focus-visible:bg-accent'
       }`}
     />
   );
